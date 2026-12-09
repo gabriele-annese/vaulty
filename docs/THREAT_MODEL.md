@@ -1,7 +1,11 @@
-# Threat model — Sigillo (fase 1: link temporanei)
+# Threat model — Sigillo
 
-Versione: 0.1 · Ambito: condivisione di segreti e file tramite link temporanei.
-I vault personali e aziendali (fase 2) avranno una sezione dedicata quando verranno progettati.
+Versione: 0.2 · Ambito: condivisione di segreti e file tramite link temporanei (fase 1)
+**e** autenticazione BFF/Keycloak + vault personale/aziendale cifrato lato client (fase 2).
+Le sezioni 1-6 (T1-T13) descrivono la fase 1 e non sono state modificate nel merito dalla
+fase 2; le minacce T14-T19 e gli aggiornamenti marcati "(fase 2)" sono stati aggiunti
+quando l'autenticazione e il vault sono stati progettati e implementati. Il formato
+crittografico del vault è documentato separatamente in `VAULT_FORMAT.md`.
 
 ## 1. Cosa proteggiamo
 
@@ -15,24 +19,32 @@ I vault personali e aziendali (fase 2) avranno una sezione dedicata quando verra
 
 ## 2. Attori
 
-- **Utente che condivide**: autenticato (dalla fase con Keycloak) oppure anonimo in fase 1.
-- **Destinatario**: chiunque abbia il link completo.
+- **Utente che condivide**: dalla fase 2, SEMPRE autenticato via Keycloak (D10, `.plan/DECISIONS.md`) — non esiste più un percorso di creazione anonima.
+- **Destinatario di un link temporaneo**: chiunque abbia il link completo, **non necessariamente un utente Sigillo** — `reveal` resta intenzionalmente senza autenticazione (D10).
+- **Utente del vault**: un utente Sigillo che ha completato l'onboarding crittografico (coppia di chiavi X25519, vedi `VAULT_FORMAT.md`). (fase 2)
+- **Membro del vault aziendale**: un utente del vault la cui appartenenza al gruppo Keycloak `/azienda` è riletta a ogni login. (fase 2)
+- **Amministratore Keycloak**: gestisce identità, gruppi e MFA degli utenti — fidato per l'identità e la disponibilità del servizio, **non fidato per la riservatezza** del vault (non ha alcuna chiave, vedi T17). (fase 2)
 - **Attaccanti**:
   - esterno su internet (scansione, brute force, abuso del servizio);
   - chi intercetta o trova un link (chat, email, log, cronologia del browser);
   - bot di anteprima (Slack, Teams, client email) che aprono i link automaticamente;
   - chi ottiene il database o un backup;
   - chi compromette il server o la pipeline CI/CD;
-  - amministratore curioso (incluso io).
+  - amministratore curioso (incluso io);
+  - **(fase 2)** chi ruba o fissa una sessione BFF (T14); un membro rimosso dal vault aziendale che ha già visto la vecchia chiave simmetrica (T16); un amministratore Keycloak malevolo o il cui account è compromesso (T17).
 
 ## 3. Confini di fiducia
 
 ```
 [Browser] ──HTTPS──> [Caddy] ──rete interna──> [Vault API] ──> [Redis / Postgres / MinIO]
+                                                      │
+                                                      └──> [Keycloak OIDC]
 ```
 
-- Il **browser** è l'unico posto dove esiste il contenuto in chiaro.
-- Tutto da Caddy in giù è considerato **non fidato per la riservatezza**: vede solo dati cifrati.
+- Il **browser** è l'unico posto dove esiste il contenuto in chiaro (segreti dei link E contenuto del vault, incluse le chiavi private cifrate che vengono decifrate solo lì).
+- Tutto da Caddy in giù è considerato **non fidato per la riservatezza**: vede solo dati cifrati (segreti, elementi del vault, chiavi private/di vault wrappate).
+- **(fase 2)** Redis ora contiene anche le sessioni BFF (token OIDC per conto dell'utente, token CSRF), non solo payload di link già cifrati: chi ha accesso a Redis può impersonare sessioni attive fino alla loro scadenza naturale — va trattato come risorsa interna protetta (isolamento di rete, fase 4), vedi T19.
+- **(fase 2)** Keycloak è fidato per l'identità (chi è l'utente, a quali gruppi appartiene, MFA) e per la disponibilità del login, ma **non per la riservatezza** del vault: non possiede e non può generare alcuna chiave del vault (vedi T17).
 - La **pipeline CI/CD** e il **registry delle immagini** sono fidati per l'integrità: se compromessi, possono distribuire codice malevolo.
 
 ## 4. Garanzie
@@ -49,6 +61,7 @@ I vault personali e aziendali (fase 2) avranno una sezione dedicata quando verra
 - **Server compromesso = JavaScript compromesso.** Chi controlla il server può servire codice che esfiltra le chiavi. Mitigato, non eliminato (vedi T7).
 - **Endpoint compromessi**: malware sul PC di mittente o destinatario è fuori dal nostro controllo.
 - **Dopo la lettura** il destinatario può copiare il segreto ovunque.
+- **(fase 2) La perdita della passphrase di sblocco del vault è irrecuperabile per design.** Nessun recovery lato server: romperebbe la garanzia zero-knowledge (il server dovrebbe poter in qualche modo decifrare o re-derivare la chiave privata senza conoscere la passphrase, il che è impossibile se la garanzia è reale). Per il vault **personale**, il contenuto è perso per sempre. Per il vault **aziendale**, il contenuto resta accessibile agli altri membri (ogni membro ha un wrap indipendente della stessa chiave di vault); l'utente che ha perso la passphrase va semplicemente ri-aggiunto come un nuovo membro (nuovo onboarding, nuovo wrap) — vedi `VAULT_FORMAT.md`.
 
 ## 6. Minacce e contromisure
 
@@ -57,23 +70,29 @@ I vault personali e aziendali (fase 2) avranno una sezione dedicata quando verra
 | T1 | Furto del database o dei backup | Solo dati cifrati sul server; le chiavi non vengono mai salvate; i dati scadono da soli |
 | T2 | Link letto da terzi (chat, log, cronologia) | Lettura singola; scadenza breve di default; chiave nel fragment `#`, che non finisce nei log del server; `Referrer-Policy: no-referrer` |
 | T3 | Bot di anteprima che "bruciano" il link | La pagina non legge il segreto al caricamento: serve un click su "Mostra" |
-| T4 | Indovinare gli ID dei segreti | 128 bit casuali da CSPRNG; rate limiting per IP; stessa risposta 404 per ogni caso |
+| T4 | Indovinare gli ID dei segreti | 128 bit casuali da CSPRNG; rate limiting per IP (token bucket: 20 richieste/min, burst 10, su `reveal` — vedi `internal/api/ratelimit.go`); stessa risposta 404 per ogni caso |
 | T5 | Intercettazione in rete | Solo HTTPS (TLS automatico con Caddy); HSTS |
 | T6 | XSS che ruba le chiavi | CSP rigida (`script-src 'self'`, niente inline, niente CDN); nessun HTML generato dal contenuto dei segreti; dipendenze frontend minime |
 | T7 | Server compromesso che serve JS malevolo | Container non-root, read-only, senza capability; immagini firmate (cosign) e scansionate (Trivy); accesso SSH solo con chiave; CLI come alternativa che non scarica codice dal server |
 | T8 | Supply chain (dipendenze Go/npm, immagini base) | Versioni bloccate (`go.sum`, `package-lock.json`); `govulncheck`, `npm audit`, Dependabot; immagini base distroless con digest fissato |
-| T9 | Abuso del servizio (spam, hosting di malware, DoS) | Limiti di dimensione; rate limiting; in fase 2 creazione solo per utenti autenticati |
+| T9 | Abuso del servizio (spam, hosting di malware, DoS) | Limiti di dimensione; rate limiting per IP (token bucket: 5 richieste/min, burst 3, su `create` — vedi `internal/api/ratelimit.go`); in fase 2 creazione solo per utenti autenticati |
 | T10 | Race condition sulla lettura singola (due letture simultanee) | Lettura e cancellazione in un'unica operazione atomica (`GETDEL`) |
-| T11 | Fuga di dati nei log | Nessun log di body, query string o header `Authorization`; log solo di ID troncati, codici di stato, tempi |
+| T11 | Fuga di dati nei log | Nessun log di body, query string o header `Authorization`; il middleware di logging registra solo il pattern della rotta (es. `POST /api/secrets/{id}/reveal`), mai l'URL con l'id reale, più codice di stato e tempi — vedi `internal/api/middleware.go` |
 | T12 | File malevoli condivisi | Il file viene sempre scaricato come allegato, mai mostrato inline; `X-Content-Type-Options: nosniff`; il MIME dichiarato non è fidato |
 | T13 | Errori crittografici (nonce riusato, chiave debole) | Solo primitive standard (Web Crypto, `crypto/cipher`); chiave e nonce sempre da CSPRNG; test vector condivisi tra TS e Go (vedi `FORMAT.md`) |
+| T14 | Sessione BFF rubata o fissata (session fixation) | Cookie `HttpOnly; Secure; SameSite=Lax`; sid a 256 bit generato SOLO dopo un login riuscito (mai riusato un sid pre-esistente); rotazione del sid ad ogni login; TTL assoluto (`VAULTY_SESSION_TTL`) con invalidazione server-side su logout — vedi `internal/auth/server.go`/`session_store.go` |
+| T15 | CSRF sulle richieste che modificano stato con sessione cookie | `SameSite=Lax` come prima barriera; token sincronizzatore per sessione (vive nel record Redis, non in un secondo cookie), confrontato a tempo costante, verificato su `create`, `logout` e su tutte le rotte mutanti del vault; controllo indipendente dell'header `Origin` — vedi `internal/auth/middleware.go` |
+| T16 | Membro rimosso dal vault aziendale che ha già visto la vecchia chiave simmetrica | Non eliminabile retroattivamente (può aver già copiato ciò che era visibile); rotazione obbligatoria della chiave di vault con re-cifratura di tutti gli elementi esistenti garantisce che i contenuti **futuri** non siano leggibili con la vecchia chiave — vedi "Rotazione della chiave di vault" in `VAULT_FORMAT.md` |
+| T17 | Amministratore Keycloak malevolo o account admin compromesso | Può gestire identità/gruppi/MFA e negare il servizio, ma non può leggere i contenuti del vault (zero-knowledge, nessuna chiave posseduta da Keycloak) né forzare l'aggiunta crittografica di un nuovo membro (richiede sempre un client già abilitato che esegua il wrap, vedi `VAULT_FORMAT.md`) |
+| T18 | Perdita della passphrase di sblocco del vault | Irrecuperabile per design, nessun recovery server-side (vedi sezione 5, Non-garanzie) |
+| T19 | Redis ora contiene anche materiale di sessione (non solo payload di link già cifrati) | Un attaccante con accesso a Redis può impersonare sessioni attive fino alla scadenza naturale, non solo leggere segreti cifrati: Redis va trattato come risorsa interna protetta (isolamento di rete, fase 4) |
 
 ## 7. Decisioni aperte
 
-- [ ] In fase 1 la creazione dei link è aperta o richiede login?
-- [ ] Scadenza di default: 1 ora o 24 ore?
+- [x] In fase 1 la creazione dei link è aperta o richiede login? → **Deciso in fase 2: richiede sempre login** (requisito 1 del brief, D10 in `.plan/DECISIONS.md`). `reveal` resta intenzionalmente senza autenticazione.
+- [x] Scadenza di default: **24 ore** (min 1 minuto, max 7 giorni, configurabile per singola richiesta entro questi limiti) — vedi `.plan/DECISIONS.md` D1.
 - [ ] Dove gira in produzione (VPS, provider, regione UE per il GDPR)?
-- [ ] Serve una passphrase opzionale per i segreti più sensibili?
+- [ ] Serve una passphrase opzionale per i **singoli link** condivisi (v2 del formato)? — **Distinta** dalla passphrase di sblocco del vault (fase 2, obbligatoria, vedi `VAULT_FORMAT.md`): quella sblocca la propria chiave privata permanente, questa eventuale sarebbe un livello di protezione aggiuntivo per un singolo link temporaneo. Restano due questioni separate, non risolte da questa fase.
 
 ## 8. Revisione
 

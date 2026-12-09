@@ -86,6 +86,10 @@ Un segreto letto, scaduto o inesistente restituisce sempre la **stessa** rispost
 - Passphrase opzionale aggiuntiva (chiave derivata con Argon2id e combinata con quella del link).
 - Più letture consentite (`reads_left > 1`).
 
+Il formato del **vault** (identità utente, chiavi di vault, rotazione) è documentato
+separatamente in `VAULT_FORMAT.md`: usa primitive diverse (X25519, Argon2id) e non è una
+versione di questo formato.
+
 ## Test vector
 
 Valori **fissi solo per i test**. In produzione chiave e nonce sono sempre casuali.
