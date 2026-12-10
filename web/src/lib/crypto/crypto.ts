@@ -1,4 +1,4 @@
-// Modulo crypto di Sigillo — implementa docs/FORMAT.md (v1).
+// Modulo crypto di Vaulty — implementa docs/FORMAT.md (v1).
 // Regola: questo file non deve importare nulla oltre alla Web Crypto API.
 
 export type Plain =
@@ -7,7 +7,7 @@ export type Plain =
 
 export const VERSION = 'v1';
 const PREFIX = `${VERSION}.`;
-const AAD = new TextEncoder().encode('sigillo/v1');
+const AAD = new TextEncoder().encode('vaulty/v1');
 const KEY_BYTES = 32;
 const NONCE_BYTES = 12;
 const TAG_BYTES = 16;

@@ -1,5 +1,16 @@
 .env
 node_modules/
-web/build/
 bin/
+web/.svelte-kit/
+
+# internal/webui/dist riceve la build reale del frontend (vedi
+# web/vite.config.ts e Makefile): ignorata per intero TRANNE 200.html, il
+# placeholder di bootstrap committato (necessario perché //go:embed
+# richiede che la directory esista con almeno un file, vedi
+# internal/webui/webui.go). Le regole stanno qui, nel .gitignore di
+# radice, e non in un .gitignore locale dentro dist/, perché ogni build
+# reale di SvelteKit svuota quella cartella e si porterebbe via anche un
+# eventuale .gitignore locale.
+internal/webui/dist/*
+!internal/webui/dist/200.html
 

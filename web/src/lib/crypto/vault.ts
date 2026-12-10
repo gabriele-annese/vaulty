@@ -1,4 +1,4 @@
-// Modulo crypto del vault di Sigillo — implementa docs/VAULT_FORMAT.md (pk1./vk1./vi1.).
+// Modulo crypto del vault di Vaulty — implementa docs/VAULT_FORMAT.md (pk1./vk1./vi1.).
 //
 // A differenza di crypto.ts (che non deve importare nulla oltre alla Web Crypto API, perché
 // cifra link temporanei con una singola chiave simmetrica scambiata fuori banda), qui la
@@ -29,10 +29,10 @@ const NONCE_BYTES = 12;
 const TAG_BYTES = 16;
 const SALT_BYTES = 16; // salt Argon2id
 
-const PK1_AAD = new TextEncoder().encode('sigillo/vault/privatekey/v1');
-const VK1_AAD = new TextEncoder().encode('sigillo/vault/wrap/v1');
-const VK1_HKDF_INFO = new TextEncoder().encode('sigillo/vault/wrap/v1');
-const VI1_AAD_PREFIX = new TextEncoder().encode('sigillo/vault/item/v1');
+const PK1_AAD = new TextEncoder().encode('vaulty/vault/privatekey/v1');
+const VK1_AAD = new TextEncoder().encode('vaulty/vault/wrap/v1');
+const VK1_HKDF_INFO = new TextEncoder().encode('vaulty/vault/wrap/v1');
+const VI1_AAD_PREFIX = new TextEncoder().encode('vaulty/vault/item/v1');
 
 // Valori "correnti": usati per OGNI nuova cifratura. Il blob pk1.… li porta con sé byte per
 // byte (vedi decryptPrivateKey), così un domani si potranno alzare senza invalidare i blob

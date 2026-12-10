@@ -73,7 +73,7 @@ type Config struct {
 	KeycloakIssuerURL, KeycloakClientID, KeycloakClientSecret string
 
 	// PublicBaseURL è l'origine pubblica del servizio (es.
-	// "https://sigillo.example", SENZA slash finale): serve sia a
+	// "https://vaulty.example", SENZA slash finale): serve sia a
 	// internal/auth (redirect_uri, post_logout_redirect_uri, controllo
 	// Origin del CSRF) sia a internal/api (stesso controllo Origin per
 	// POST /api/secrets, D10).

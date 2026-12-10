@@ -7,7 +7,7 @@
 // esattamente gli stessi byte su entrambi i lati.
 //
 // Perché un backend "zero-knowledge" contiene codice AES-GCM?
-// Il server Go di Sigillo NON decifra MAI nulla in produzione: riceve e
+// Il server Go di Vaulty NON decifra MAI nulla in produzione: riceve e
 // restituisce sempre byte opachi (vedi docs/FORMAT.md, sezione "Principi" —
 // "La cifratura avviene solo sul client. Il server riceve e restituisce
 // byte opachi."). Questo package non viene importato da nessun altro
@@ -34,13 +34,13 @@ import (
 const (
 	testKeyHex   = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
 	testNonceHex = "000102030405060708090a0b"
-	testAAD      = "sigillo/v1"
+	testAAD      = "vaulty/v1"
 
 	vector1Plain   = `{"t":"text","d":"ciao"}`
-	vector1Payload = "v1.AAECAwQFBgcICQoLPCCiOf_Htn71NbWnk41aV6G17lWfWSL-Mj7v3eui4ltn7BHH2Hdo"
+	vector1Payload = "v1.AAECAwQFBgcICQoLPCCiOf_Htn71NbWnk41aV6G17lWfWSL-749AtRfqvA4u-PTSHHyh"
 
 	vector2Plain   = `{"t":"text","d":"password: S3gr3t0!"}`
-	vector2Payload = "v1.AAECAwQFBgcICQoLPCCiOf_Htn71NbWnk41aV6Gm5keDDDAOXF3F1i4OcoF1II_e0vEzgdha40INk5-2qK8bfEU"
+	vector2Payload = "v1.AAECAwQFBgcICQoLPCCiOf_Htn71NbWnk41aV6Gm5keDDDAOXF3F1i4OcoF1II_e0saw2oymYcrbITfDbPAx6R8"
 
 	// Dimensioni fisse del formato v1 (docs/FORMAT.md): nonce 12 byte,
 	// tag GCM 16 byte. Qualunque payload più corto di questo, dopo la
@@ -67,13 +67,13 @@ const (
 	errAutenticazione        erroreTest = "errore di autenticazione GCM"
 )
 
-// sigilloError incapsula la categoria di errore per i test negativi.
-type sigilloError struct {
+// vaultyError incapsula la categoria di errore per i test negativi.
+type vaultyError struct {
 	kind erroreTest
 	err  error
 }
 
-func (e *sigilloError) Error() string {
+func (e *vaultyError) Error() string {
 	if e.err != nil {
 		return string(e.kind) + ": " + e.err.Error()
 	}
@@ -98,7 +98,7 @@ func sealVettore(key, nonce []byte, aad string, plaintext []byte) (string, error
 		return "", err
 	}
 	if len(nonce) != gcm.NonceSize() {
-		return "", &sigilloError{kind: errPayloadNonValido, err: nil}
+		return "", &vaultyError{kind: errPayloadNonValido, err: nil}
 	}
 
 	ciphertextConTag := gcm.Seal(nil, nonce, plaintext, []byte(aad))
@@ -119,12 +119,12 @@ func openVettore(key []byte, aad string, payload string) ([]byte, error) {
 	// tentativo di decodifica/decifratura (FORMAT.md: "Payload con
 	// prefisso diverso da v1. -> errore versione non supportata").
 	if !strings.HasPrefix(payload, prefix) {
-		return nil, &sigilloError{kind: errVersioneNonSupportata}
+		return nil, &vaultyError{kind: errVersioneNonSupportata}
 	}
 
 	raw, err := base64.RawURLEncoding.DecodeString(payload[len(prefix):])
 	if err != nil {
-		return nil, &sigilloError{kind: errPayloadNonValido, err: err}
+		return nil, &vaultyError{kind: errPayloadNonValido, err: err}
 	}
 
 	// 2. Controllo esplicito della lunghezza minima PRIMA di invocare
@@ -132,7 +132,7 @@ func openVettore(key []byte, aad string, payload string) ([]byte, error) {
 	// a prescindere da GCM (FORMAT.md: "Payload più corto di 12+16 byte
 	// dopo la decodifica -> errore payload non valido").
 	if len(raw) < minLen {
-		return nil, &sigilloError{kind: errPayloadNonValido}
+		return nil, &vaultyError{kind: errPayloadNonValido}
 	}
 
 	nonce := raw[:nonceLen]
@@ -151,7 +151,7 @@ func openVettore(key []byte, aad string, payload string) ([]byte, error) {
 	if err != nil {
 		// 3. Qualunque fallimento di autenticazione GCM (AAD errata,
 		// tamper sul ciphertext/tag, chiave errata, ...) arriva qui.
-		return nil, &sigilloError{kind: errAutenticazione, err: err}
+		return nil, &vaultyError{kind: errAutenticazione, err: err}
 	}
 	return plaintext, nil
 }
@@ -227,17 +227,17 @@ func TestVettoriDecifratura(t *testing.T) {
 }
 
 // TestCasoNegativo_AADSbagliata verifica che decifrare il vettore 1 con
-// un'AAD diversa da quella usata in cifratura ("sigillo/v1") faccia
+// un'AAD diversa da quella usata in cifratura ("vaulty/v1") faccia
 // fallire l'autenticazione GCM — è esattamente a cosa serve l'AAD: legare
 // il ciphertext a un contesto, qui la versione del formato.
 func TestCasoNegativo_AADSbagliata(t *testing.T) {
 	key := decodeHex(t, testKeyHex)
 
-	_, err := openVettore(key, "sigillo/v2", vector1Payload)
+	_, err := openVettore(key, "vaulty/v2", vector1Payload)
 	if err == nil {
 		t.Fatal("ci si aspettava un errore decifrando con AAD sbagliata, ma la decifratura è riuscita")
 	}
-	se, ok := err.(*sigilloError)
+	se, ok := err.(*vaultyError)
 	if !ok || se.kind != errAutenticazione {
 		t.Fatalf("errore inatteso: %v (tipo %T)", err, err)
 	}
@@ -268,7 +268,7 @@ func TestCasoNegativo_PayloadManomesso(t *testing.T) {
 	if err == nil {
 		t.Fatal("ci si aspettava un errore decifrando un payload manomesso, ma la decifratura è riuscita")
 	}
-	se, ok := err.(*sigilloError)
+	se, ok := err.(*vaultyError)
 	if !ok || se.kind != errAutenticazione {
 		t.Fatalf("errore inatteso: %v (tipo %T)", err, err)
 	}
@@ -294,7 +294,7 @@ func TestCasoNegativo_PrefissoSconosciuto(t *testing.T) {
 		if err == nil {
 			t.Fatalf("ci si aspettava un rifiuto per prefisso sconosciuto, payload: %q", payload)
 		}
-		se, ok := err.(*sigilloError)
+		se, ok := err.(*vaultyError)
 		if !ok || se.kind != errVersioneNonSupportata {
 			t.Fatalf("per il payload %q era atteso un errore di versione non supportata, ottenuto: %v", payload, err)
 		}
@@ -321,7 +321,7 @@ func TestCasoNegativo_PayloadTroppoCorto(t *testing.T) {
 	if err == nil {
 		t.Fatal("ci si aspettava un rifiuto per payload troppo corto, ma la decifratura è riuscita")
 	}
-	se, ok := err.(*sigilloError)
+	se, ok := err.(*vaultyError)
 	if !ok || se.kind != errPayloadNonValido {
 		t.Fatalf("errore inatteso: %v (tipo %T)", err, err)
 	}
@@ -342,7 +342,7 @@ func TestCasoNegativo_PayloadTroppoCorto(t *testing.T) {
 	if err == nil {
 		t.Fatal("un payload di 28 byte casuali non dovrebbe mai autenticarsi correttamente")
 	}
-	se, ok = err.(*sigilloError)
+	se, ok = err.(*vaultyError)
 	if !ok || se.kind != errAutenticazione {
 		t.Fatalf("per un payload di esattamente 28 byte ci si aspettava un fallimento di autenticazione GCM (non di lunghezza), ottenuto: %v", err)
 	}

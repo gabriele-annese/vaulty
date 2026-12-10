@@ -1,4 +1,4 @@
-# Sigillo — Piano delle fasi
+# Vaulty — Piano delle fasi
 
 Vault self-hosted zero-knowledge per team ≤ 20 persone. Ordine vincolante: backend completo prima del frontend. Dentro ogni fase si parallelizza su file non sovrapposti.
 
@@ -29,14 +29,40 @@ Criterio di completamento:
 - Flusso vault personale e aziendale (onboarding chiave, creazione item, aggiunta membro, rotazione) verificato manualmente end-to-end.
 - Revisione di sicurezza indipendente senza punti critici/alti aperti.
 
-## Fase 3 — Frontend (DA PIANIFICARE)
+## Fase 3 — Frontend (IN CORSO)
 
-SvelteKit + `adapter-static`, build servita da Go via `go:embed`. Schermate condivisione/apertura segreto, login, sblocco vault, vault personale/aziendale, impostazioni. Budget < 100 KB JS compresso al primo caricamento. Test `vitest` + Playwright.
+SvelteKit + `adapter-static` (`fallback: '200.html'`), build servita da Go via `go:embed` (`internal/webui`). Tailwind v4 + shadcn-svelte (bits-ui ≥2.19.3, CSP-compatibile). Schermate condivisione/apertura segreto, login, sblocco vault, vault personale/aziendale, impostazioni. Budget < 100 KB JS compresso al primo caricamento. Test `vitest` + Playwright (route mocking, D15).
 
-## Fase 4 — Container, CI/CD, deploy (DA PIANIFICARE)
+4 correzioni al backend di Fase 2 scoperte durante la progettazione (lacune nel contratto, non scelte di design): `GET /api/vault/personal/key`, `GET /api/vault/company/key`, `GET /api/vault/company/members/{userID}/public-key`, `PUT /api/me/identity/passphrase`.
 
-Dockerfile multi-stage → distroless nonroot. `deploy/compose.dev.yml` e `compose.prod.yml`. GitHub Actions (`ci.yml`, `release.yml`) con scansioni, firma cosign, deploy SSH con approvazione manuale e rollback automatico. **Richiede conferma dell'utente prima di toccare server reali o scegliere il dominio.**
+Dettaglio task → `TASKS.md` (sezione Fase 3). Decisioni → `DECISIONS.md` D12-D18.
 
-## Fase 5 — Documentazione (DA PIANIFICARE, aggiornata via via)
+Criterio di completamento:
+- `go build ./...` compila sempre, anche senza build frontend mai eseguita (placeholder in `internal/webui/dist`).
+- `make build`/`make test` verdi (backend+frontend+Playwright).
+- Budget JS verificato (~100 KB compressi al primo caricamento).
+- CSP rigida applicata al frontend, nessuna regressione sulla CSP dell'API.
+- Revisione di sicurezza indipendente senza punti critici/alti aperti.
 
-`docs/api/`, `ARCHITETTURA.md`, `SVILUPPO_LOCALE.md`, `DEBUG.md`, `DEPLOY.md`, `AMMINISTRAZIONE.md`, aggiornamento `README.md`.
+## Fase 4 — Container, CI/CD, deploy (COMPLETATA)
+
+Dockerfile multi-stage → distroless nonroot (D27). `deploy/compose.dev.yml` e `compose.prod.yml` (D28-D30), con primo login OIDC reale verificato in browser contro Keycloak locale. `deploy/deploy.sh` con rollback automatico su healthcheck, verificato dal vivo con un ciclo completo successo/fallimento/rollback (D31). GitHub Actions `ci.yml` (test+scansione Trivy) e `release.yml` (build multi-arch, firma cosign keyless, deploy SSH gated da approvazione manuale). Vincolo del piano rispettato: nessun server reale né dominio reale toccato — solo placeholder chiaramente marcati (`ghcr.io/gabriele-annese/vaulty`, `${VAULTY_DOMAIN:?}` senza default, segreti di test).
+
+Dettaglio task → `TASKS.md` (sezione Fase 4). Decisioni → `DECISIONS.md` D27-D31.
+
+Criterio di completamento:
+- Immagine Docker costruita localmente, healthcheck funzionante, frontend+backend reali serviti correttamente.
+- Stack di sviluppo (`compose.dev.yml`) verificato con un login Keycloak reale end-to-end in browser.
+- Stack di produzione (`compose.prod.yml`) e `deploy.sh` verificati con un ciclo di deploy reale, incluso un rollback automatico forzato da un'immagine deliberatamente non sana.
+- `ci.yml`/`release.yml` validi (parsing YAML), non eseguiti realmente su GitHub (nessun push/tag/secret reale in questa sessione).
+
+## Fase 5 — Documentazione (COMPLETATA)
+
+`docs/API.md`, `docs/ARCHITETTURA.md`, `docs/DEPLOY.md`, `docs/AMMINISTRAZIONE.md`, `docs/DEBUG.md` (nuovi), aggiornamento `docs/SVILUPPO_LOCALE.md` (riferimento a `compose.dev.yml`, milestone login reale), `README.md` (nuovo, non esisteva prima).
+
+Dettaglio task → `TASKS.md` (sezione Fase 5).
+
+Criterio di completamento:
+- Tutta la documentazione elencata sopra esiste ed è accurata rispetto allo stato reale del codice (verificata leggendo `cmd/server/main.go`/`config.go`, `internal/vault/routes.go`, `internal/auth/server.go`, `deploy/*`, non scritta a memoria).
+- `README.md` esiste e indirizza correttamente a ogni altro documento.
+- Nessuna regressione: `go build`/`go vet`/`gofmt -l`/`go test -race` e `npm test`/`npm run check`/`npm run e2e` verdi dopo le modifiche di Fase 4-5 (nessuna delle quali tocca codice Go/TS).

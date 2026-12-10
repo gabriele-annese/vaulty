@@ -73,6 +73,57 @@ func (s *Server) putIdentity(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]string{"status": "ok"})
 }
 
+type identityPassphraseReq struct {
+	EncryptedPrivateKey string `json:"encrypted_private_key"`
+}
+
+// putIdentityPassphrase implementa PUT /api/me/identity/passphrase: il
+// cambio della passphrase di sblocco. Deliberatamente un endpoint SEPARATO
+// da putIdentity, non una relax del vincolo 409 di quest'ultimo: qui si
+// accetta SOLO encrypted_private_key (mai public_key, vedi il commento su
+// UpdatePrivateKey in vault.go), e si richiede che un'identità esista già
+// (store.ErrNotFound altrimenti — "cambiare" presuppone che ci sia già
+// qualcosa da cambiare, l'onboarding iniziale resta compito di putIdentity).
+//
+// Il client ha già dimostrato, per arrivare a chiamare questa rotta, di
+// possedere la vecchia passphrase (l'ha dovuta usare per decifrare la
+// chiave privata in memoria prima di poterla ri-cifrare con la nuova) — il
+// server non verifica né può verificare questo fatto (zero-knowledge), si
+// fida della sessione autenticata come unico controllo di autorizzazione,
+// esattamente come per ogni altra rotta di questo package.
+func (s *Server) putIdentityPassphrase(w http.ResponseWriter, r *http.Request) {
+	sess, ok := s.requireSession(w, r)
+	if !ok {
+		return
+	}
+
+	var req identityPassphraseReq
+	if !decodeJSON(w, r, maxIdentityBodyBytes, &req) {
+		return
+	}
+	if req.EncryptedPrivateKey == "" {
+		writeErr(w, http.StatusBadRequest, "encrypted_private_key obbligatorio")
+		return
+	}
+
+	err := s.userKeys.UpdatePrivateKey(r.Context(), sess.UserID, req.EncryptedPrivateKey)
+	if errors.Is(err, store.ErrNotFound) {
+		writeErr(w, http.StatusNotFound, "nessuna identità impostata")
+		return
+	}
+	if err != nil {
+		s.internalErr(w, "putIdentityPassphrase: UpdatePrivateKey fallita", err)
+		return
+	}
+
+	s.auditRecord(r.Context(), AuditEvent{
+		ActorUserID: sess.UserID,
+		Action:      "vault.identity.passphrase_changed",
+	})
+
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
 // getIdentity implementa GET /api/me/identity. 404 se l'utente non ha
 // ancora completato l'onboarding (il frontend lo usa per decidere se
 // mostrare il flusso di generazione della coppia di chiavi).

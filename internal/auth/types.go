@@ -1,5 +1,5 @@
 // Package auth implementa il BFF (Backend-For-Frontend) di autenticazione di
-// Sigillo: il flusso OIDC/Authorization-Code+PKCE verso Keycloak, le sessioni
+// Vaulty: il flusso OIDC/Authorization-Code+PKCE verso Keycloak, le sessioni
 // server-side (Redis), il provisioning degli utenti al primo login e i
 // middleware che proteggono le rotte applicative (sessione, CSRF, membership
 // aziendale).
@@ -25,7 +25,7 @@ type Config struct {
 	IssuerURL, ClientID, ClientSecret, RedirectURL string
 
 	// PublicBaseURL è l'origine pubblica del frontend/BFF (es.
-	// "https://sigillo.example"): serve sia per costruire redirect_uri e
+	// "https://vaulty.example"): serve sia per costruire redirect_uri e
 	// post_logout_redirect_uri assoluti verso Keycloak, sia come valore di
 	// confronto per il controllo Origin in RequireCSRF — un secondo strato
 	// di difesa CSRF indipendente dal cookie SameSite=Lax (vedi
@@ -33,7 +33,7 @@ type Config struct {
 	PublicBaseURL string
 
 	// MaxUsers limita quanti utenti NUOVI possono essere provisionati in
-	// automatico al primo login. Sigillo è un vault self-hosted pensato per
+	// automatico al primo login. Vaulty è un vault self-hosted pensato per
 	// un gruppo piccolo e conosciuto (famiglia/team): un IdP mal configurato
 	// o un bug nel controllo dei gruppi Keycloak non deve poter trasformare
 	// il servizio in un sistema che chiunque passi l'SSO aziendale può
@@ -98,7 +98,7 @@ type Session struct {
 // non "safe", es. un <form> POST piazzato su un altro sito — RequireCSRF è
 // il secondo strato indipendente per i casi che SameSite=Lax non copre, es.
 // subdomain-takeover o browser legacy).
-const SessionCookieName = "sigillo_session"
+const SessionCookieName = "vaulty_session"
 
 // SessionStore è il contratto per la persistenza delle sessioni (backend
 // Redis, implementato in session_store.go). Tenerlo come interfaccia,

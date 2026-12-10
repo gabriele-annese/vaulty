@@ -3,6 +3,7 @@ package vault
 import (
 	"errors"
 	"net/http"
+	"strconv"
 
 	"github.com/gabriele-annese/vaulty/internal/store"
 )
@@ -41,6 +42,132 @@ func (s *Server) getCompanyVault(w http.ResponseWriter, r *http.Request) {
 		"kind":        v.Kind,
 		"key_version": ver,
 	})
+}
+
+// getCompanyKey implementa GET /api/vault/company/key[?version=N]: ritorna
+// la propria copia wrappata (vk1.…) della chiave di vault aziendale.
+//
+// A differenza del vault personale, qui il parametro `version` è
+// deliberatamente OPZIONALE E SELEZIONABILE (default: la versione corrente
+// "active"), non solo "quella corrente": un membro che riprende una
+// rotazione già in corso (vedi "Rotazione della chiave di vault" in
+// VAULT_FORMAT.md, punto 4 — "qualunque altro membro corrente può
+// riprendere") deve poter unwrappare la VECCHIA versione per decifrare gli
+// elementi non ancora migrati, non solo quella nuova. Senza questo
+// parametro, un membro che si connette a metà rotazione non potrebbe
+// recuperare la vecchia chiave e la migrazione si bloccherebbe.
+func (s *Server) getCompanyKey(w http.ResponseWriter, r *http.Request) {
+	sess, ok := s.requireCompanyMember(w, r)
+	if !ok {
+		return
+	}
+
+	v, err := s.vaults.EnsureCompany(r.Context())
+	if err != nil {
+		s.internalErr(w, "getCompanyKey: EnsureCompany fallita", err)
+		return
+	}
+
+	ver := s.resolveCompanyKeyVersion(w, r, v.ID)
+	if ver == 0 { // resolveCompanyKeyVersion ha già scritto la risposta di errore
+		return
+	}
+
+	wrapped, err := s.keys.GetMemberKey(r.Context(), v.ID, ver, sess.UserID)
+	if errors.Is(err, store.ErrNotFound) {
+		// Caso normale (non un'anomalia, a differenza del vault personale):
+		// un membro può legittimamente non avere ancora una chiave a questa
+		// versione (è il "rischio accettato" documentato in VAULT_FORMAT.md
+		// — in attesa che un collega lo abiliti).
+		writeErr(w, http.StatusNotFound, "non hai ancora accesso crittografico a questa versione della chiave")
+		return
+	}
+	if err != nil {
+		s.internalErr(w, "getCompanyKey: GetMemberKey fallita", err)
+		return
+	}
+
+	s.auditRecord(r.Context(), AuditEvent{
+		ActorUserID: sess.UserID,
+		Action:      "vault.company.key_read",
+		VaultID:     strPtr(v.ID),
+		Metadata:    map[string]any{"key_version": ver},
+	})
+
+	writeJSON(w, http.StatusOK, map[string]any{"wrapped_key": wrapped, "key_version": ver})
+}
+
+// resolveCompanyKeyVersion legge ?version=N dalla query string, oppure
+// ritorna la versione corrente se assente. Ritorna ver==0 SOLO dopo aver già
+// scritto una risposta di errore (400 per un valore malformato, 404 se non
+// esiste ancora alcuna versione) — il chiamante controlla `ver == 0` per
+// decidere se interrompersi, perché 0 non è mai una versione valida da
+// restituire con successo (stesso significato "non ancora inizializzato"
+// usato ovunque in questo package).
+func (s *Server) resolveCompanyKeyVersion(w http.ResponseWriter, r *http.Request, vaultID string) int {
+	raw := r.URL.Query().Get("version")
+	if raw == "" {
+		cur, err := s.keys.CurrentVersion(r.Context(), vaultID)
+		if err != nil {
+			s.internalErr(w, "resolveCompanyKeyVersion: CurrentVersion fallita", err)
+			return 0
+		}
+		if cur == 0 {
+			writeErr(w, http.StatusNotFound, "chiave del vault non ancora inizializzata")
+			return 0
+		}
+		return cur
+	}
+
+	v, err := strconv.Atoi(raw)
+	if err != nil || v <= 0 {
+		writeErr(w, http.StatusBadRequest, "version deve essere un intero positivo")
+		return 0
+	}
+	return v
+}
+
+// getMemberPublicKey implementa GET /api/vault/company/members/{userID}/public-key:
+// ritorna la chiave pubblica di un membro, necessaria lato client per
+// wrappare la chiave di vault per lui (abilitarlo, o ridistribuire dopo una
+// rotazione — vedi putMemberKey). Lacuna scoperta in fase di progettazione
+// del frontend: senza questa rotta, chi abilita un collega non ha modo di
+// conoscere la sua chiave pubblica. Non è un segreto (è pensata per essere
+// condivisa), ma non c'è motivo di esporla fuori dal team aziendale, quindi
+// resta dietro RequireCompanyMember come le altre rotte di questo file.
+func (s *Server) getMemberPublicKey(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireCompanyMember(w, r); !ok {
+		return
+	}
+
+	targetUserID := r.PathValue("userID")
+
+	v, err := s.vaults.EnsureCompany(r.Context())
+	if err != nil {
+		s.internalErr(w, "getMemberPublicKey: EnsureCompany fallita", err)
+		return
+	}
+	isMember, err := s.members.IsLogicalMember(r.Context(), v.ID, targetUserID)
+	if err != nil {
+		s.internalErr(w, "getMemberPublicKey: IsLogicalMember fallita", err)
+		return
+	}
+	if !isMember {
+		writeErr(w, http.StatusNotFound, "utente non trovato tra i membri")
+		return
+	}
+
+	pub, err := s.userKeys.GetPublicKey(r.Context(), targetUserID)
+	if errors.Is(err, store.ErrNotFound) {
+		writeErr(w, http.StatusNotFound, "l'utente non ha ancora impostato la propria identità crittografica")
+		return
+	}
+	if err != nil {
+		s.internalErr(w, "getMemberPublicKey: GetPublicKey fallita", err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{"public_key": pub})
 }
 
 // listCompanyMembers implementa GET /api/vault/company/members: l'unione
@@ -159,37 +286,126 @@ func (s *Server) putMemberKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ver, err := s.keys.CurrentVersion(r.Context(), v.ID)
+	active, err := s.keys.CurrentVersion(r.Context(), v.ID)
 	if err != nil {
 		s.internalErr(w, "putMemberKey: CurrentVersion fallita", err)
 		return
 	}
+	rotating, err := s.keys.RotatingVersion(r.Context(), v.ID)
+	if err != nil {
+		s.internalErr(w, "putMemberKey: RotatingVersion fallita", err)
+		return
+	}
 
-	bootstrapping := ver == 0
-	if bootstrapping {
-		// Bootstrap: vedi il commento sopra la funzione. Permesso solo per
-		// se stessi.
+	// "firstEverVersion" (non "bootstrapping": vedi sotto, i due non
+	// coincidono più) è vero sia nel caso pulito (nessuna versione è mai
+	// esistita) sia nel caso di recupero da un crash avvenuto PRIMA che il
+	// primissimo bootstrap si completasse (StartRotation già eseguita,
+	// CompleteRotation no: active==0 ma rotating>0). In entrambi i casi non
+	// esiste ancora nessun elemento da migrare (è letteralmente la prima
+	// versione del vault), quindi può completarsi da sola non appena
+	// qualcuno vi stabilisce la propria chiave — vedi più sotto.
+	firstEverVersion := active == 0
+
+	ver := rotating
+	if ver == 0 {
+		ver = active
+	}
+
+	switch {
+	case ver == 0:
+		// Nessuna versione esiste affatto: bisogna crearne la primissima.
+		// Permesso solo per se stessi (vedi il commento sopra la
+		// funzione): non avrebbe senso fidarsi di un wrap "per conto di
+		// terzi" quando ancora nessuno è verificato.
 		if targetUserID != sess.UserID {
 			writeErr(w, http.StatusForbidden, "nessuna versione di chiave esiste ancora: solo un membro può stabilire la propria chiave iniziale")
 			return
 		}
 		newVer, err := s.keys.StartRotation(r.Context(), v.ID, sess.UserID)
+		if errors.Is(err, store.ErrExists) {
+			// Un'altra richiesta concorrente ha vinto la stessa corsa
+			// (es. due membri che attivano il vault aziendale nello stesso
+			// istante, la primissima volta in assoluto): l'indice a
+			// livello di database (vedi lo stesso store.ErrExists in
+			// internal/store/pg/keys.go) ha impedito una seconda versione
+			// simultanea. Non proviamo a "agganciarci" alla versione
+			// dell'altra richiesta qui: il nostro `firstEverVersion`
+			// resterebbe vero mentre la rotazione non è più "nostra" da
+			// completare, un percorso più complesso da chiudere bene per
+			// un caso estremamente raro (il primo bootstrap in assoluto,
+			// non una rotazione ordinaria). Più semplice e sicuro chiedere
+			// al client di ricaricare e riprovare: a quel punto vedrà la
+			// versione già stabilita dall'altra richiesta.
+			writeErr(w, http.StatusConflict, "un altro membro ha appena stabilito la chiave iniziale: ricarica e riprova")
+			return
+		}
 		if err != nil {
 			s.internalErr(w, "putMemberKey: StartRotation (bootstrap) fallita", err)
 			return
 		}
 		ver = newVer
-	} else {
-		// Il chiamante deve già avere una chiave valida alla versione
-		// corrente — qualunque errore diverso da "non trovato" è un
-		// problema infrastrutturale, non un diniego di autorizzazione.
+
+	default:
+		// Il chiamante deve già avere una chiave valida a `ver` —
+		// qualunque errore diverso da "non trovato" è un problema
+		// infrastrutturale, non un diniego di autorizzazione.
 		_, err := s.keys.GetMemberKey(r.Context(), v.ID, ver, sess.UserID)
-		if errors.Is(err, store.ErrNotFound) {
-			writeErr(w, http.StatusForbidden, "non sei ancora abilitato crittograficamente alla versione corrente")
-			return
-		}
-		if err != nil {
+		switch {
+		case err != nil && !errors.Is(err, store.ErrNotFound):
 			s.internalErr(w, "putMemberKey: GetMemberKey fallita", err)
+			return
+
+		case errors.Is(err, store.ErrNotFound) && rotating > 0 && ver == rotating && targetUserID == sess.UserID:
+			// Il chiamante non ha ancora una chiave alla versione in
+			// rinnovo: unico caso in cui questo è permesso, l'autoabilitazione
+			// di chi ha appena avviato (o sta riprendendo) il rinnovo e deve
+			// stabilire la PROPRIA copia della nuova chiave simmetrica
+			// (generata lato client, vedi avviaORiprendiRinnovo in
+			// web/src/routes/vault/aziendale/+page.svelte — il server non
+			// genera né vede mai questa chiave, docs/VAULT_FORMAT.md).
+			//
+			// Due controlli aggiuntivi, entrambi necessari:
+			//  1. Se esisteva una versione attiva precedente, il chiamante
+			//     deve già avervi accesso: prova che fosse già un membro
+			//     legittimo PRIMA del rinnovo, non solo un membro logico
+			//     (Keycloak) senza ancora alcuna chiave.
+			//  2. Nessun altro membro deve avere ancora stabilito la chiave
+			//     a questa versione: altrimenti non staremmo riconoscendo
+			//     "chi ha generato la vera chiave", ma permettendo a un
+			//     secondo chiamante di inventarne una DIVERSA per la
+			//     STESSA versione — due "verità" in conflitto per lo
+			//     stesso key_version (rischio residuo accettato: rimane
+			//     una finestra di corsa teorica fra il controllo e la
+			//     scrittura se due membri già abilitati cliccano "rinnova"
+			//     nello stesso istante, nello stesso spirito di "rischio
+			//     accettato" già documentato altrove in VAULT_FORMAT.md).
+			if active > 0 {
+				if _, err := s.keys.GetMemberKey(r.Context(), v.ID, active, sess.UserID); errors.Is(err, store.ErrNotFound) {
+					writeErr(w, http.StatusForbidden, "non avevi accesso crittografico nemmeno alla versione precedente del vault aziendale")
+					return
+				} else if err != nil {
+					s.internalErr(w, "putMemberKey: GetMemberKey (versione precedente) fallita", err)
+					return
+				}
+			}
+			logical, err := s.members.ListLogicalMembers(r.Context(), v.ID)
+			if err != nil {
+				s.internalErr(w, "putMemberKey: ListLogicalMembers fallita", err)
+				return
+			}
+			missing, err := s.keys.ListMembersMissingKey(r.Context(), v.ID, ver)
+			if err != nil {
+				s.internalErr(w, "putMemberKey: ListMembersMissingKey fallita", err)
+				return
+			}
+			if len(missing) != len(logical) {
+				writeErr(w, http.StatusConflict, "un collega ha già stabilito la chiave per questa versione: chiedi a lui/lei di abilitarti")
+				return
+			}
+
+		case errors.Is(err, store.ErrNotFound):
+			writeErr(w, http.StatusForbidden, "non sei ancora abilitato crittograficamente alla versione corrente")
 			return
 		}
 	}
@@ -215,19 +431,19 @@ func (s *Server) putMemberKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if bootstrapping {
+	if firstEverVersion {
 		// Senza questo, StartRotation lascerebbe la versione per sempre a
 		// status='rotating': CurrentVersion continuerebbe a vedere 0,
 		// ListMembersMissingKey non la troverebbe mai, e nessun secondo
-		// membro potrebbe mai ricevere la chiave (il ramo "else" sopra
-		// richiede ver>0 per verificare chi è già abilitato). Il bootstrap
-		// non ha nulla da migrare (è la primissima versione del vault, zero
-		// elementi preesistenti): può quindi completarsi nello stesso
-		// momento in cui si crea, a differenza di una rotazione vera e
-		// propria che deve aspettare che tutti gli elementi esistenti siano
-		// stati migrati (vedi rotation.go).
+		// membro potrebbe mai ricevere la chiave (il ramo "default" sopra
+		// richiede ver>0 per verificare chi è già abilitato). La
+		// primissima versione non ha nulla da migrare (zero elementi
+		// preesistenti): può quindi completarsi nello stesso momento in
+		// cui si stabilisce, a differenza di una rotazione vera e propria
+		// che deve aspettare che tutti gli elementi esistenti siano stati
+		// migrati (vedi rotation.go).
 		if err := s.keys.CompleteRotation(r.Context(), v.ID, ver); err != nil {
-			s.internalErr(w, "putMemberKey: CompleteRotation (bootstrap) fallita", err)
+			s.internalErr(w, "putMemberKey: CompleteRotation (prima versione) fallita", err)
 			return
 		}
 	}

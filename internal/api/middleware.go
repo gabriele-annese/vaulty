@@ -42,6 +42,63 @@ type SecurityHeadersConfig struct {
 	// quindi che sia un opt-in esplicito, attivato solo quando siamo
 	// certi che TLS è davvero presente end-to-end.
 	HSTS bool
+
+	// CSP sovrascrive la policy di default se non vuota. Esiste da quando
+	// lo stesso processo Go ha iniziato a servire anche il frontend
+	// (Fase 3, internal/webui): quella parte NON può usare "default-src
+	// 'none'" (bloccherebbe il caricamento stesso dell'app), quindi serve
+	// poter passare una policy diversa senza toccare i call-site esistenti
+	// (create/reveal dell'API, auth) che restano implicitamente sulla
+	// policy di default — vedi DefaultUICSP sotto per la policy usata dal
+	// frontend, e D16 in .plan/DECISIONS.md per il perché vive qui e non
+	// in internal/webui.
+	CSP string
+}
+
+// UICSP costruisce la policy usata per servire il frontend statico
+// (internal/webui): a differenza dell'API (default-src 'none', nessuna
+// risorsa da eseguire/renderizzare), qui 'self' è corretto perché esiste
+// davvero del contenuto "self" da permettere — script/stili/immagini
+// servite dallo stesso processo, mai da un CDN o da un dominio terzo (il
+// brief lo richiede esplicitamente: niente unsafe-inline/unsafe-eval,
+// niente CDN, font self-hosted o di sistema). object-src/base-uri a 'none'
+// e form-action 'self' sono difesa in profondità aggiuntiva, non richieste
+// dal funzionamento dell'app ma a costo zero.
+//
+// scriptHashes (da webui.ShellScriptHashes(), tipicamente una stringa tipo
+// "'sha256-AbCd…'") è OBBLIGATORIO in pratica, non opzionale: SvelteKit
+// avvia sempre l'app con uno script inline nello shell HTML (il bootstrap
+// che importa i moduli reali, generato da SvelteKit stesso, non da questo
+// progetto — non esiste un'opzione per spostarlo in un file esterno). Senza
+// gli hash corrispondenti in script-src, un `script-src 'self'` rigido
+// blocca SILENZIOSAMENTE quello script e l'intera app resta una pagina
+// bianca — bug reale trovato testando l'app in un browser vero (nessuno dei
+// controlli automatici — go build/vet, npm run check/build, vitest — lo
+// intercetta, perché nessuno di questi esegue davvero l'enforcement della
+// CSP di un browser). Se scriptHashes è vuota (es. il placeholder di
+// bootstrap, senza script), la policy resta comunque valida: significa solo
+// che quella pagina non ha script inline da permettere.
+//
+// 'wasm-unsafe-eval' — SECONDO bug trovato nello stesso modo (solo
+// testando in un browser vero, mai dai controlli automatici): `hash-wasm`
+// (Argon2id per la passphrase del vault, vedi web/src/lib/crypto/vault.ts)
+// compila un modulo WebAssembly a runtime con `WebAssembly.compile`, e
+// QUALUNQUE compilazione WASM — anche la più innocua — richiede questo
+// permesso in `script-src`, non è un'eccezione per questo progetto. È
+// deliberatamente un permesso DIVERSO e più stretto di `'unsafe-eval'`
+// (introdotto apposta nello spec CSP per questo caso d'uso): continua a
+// vietare `eval()`/`new Function()`/stringhe eseguite come codice JS, i
+// vettori di XSS che la CSP vuole davvero bloccare — permette SOLO la
+// compilazione di moduli WebAssembly, che non eseguono mai stringhe come
+// codice.
+func UICSP(scriptHashes string) string {
+	scriptSrc := "script-src 'self' 'wasm-unsafe-eval'"
+	if scriptHashes != "" {
+		scriptSrc += " " + scriptHashes
+	}
+	return "default-src 'self'; " + scriptSrc + "; style-src 'self'; " +
+		"img-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; " +
+		"base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 }
 
 // SecurityHeaders imposta gli header HTTP di difesa "passiva" su ogni
@@ -74,12 +131,17 @@ func SecurityHeaders(cfg SecurityHeadersConfig) Middleware {
 			// non vogliamo che un browser lo reinterpreti da solo.
 			h.Set("X-Content-Type-Options", "nosniff")
 
-			// Content-Security-Policy: niente di niente. Questa è un'API,
-			// non serve HTML/JS/CSS/immagini a nessuno, e frame-ancestors
-			// 'none' impedisce anche che qualcuno la incapsuli in un
-			// iframe (protezione in profondità, anche se qui non ci sono
-			// pagine da "clickjackare").
-			h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+			// Content-Security-Policy: niente di niente, a meno che il
+			// chiamante non abbia passato una policy diversa in cfg.CSP
+			// (vedi DefaultUICSP: il frontend ne ha bisogno, un'API JSON
+			// pura no). 'none' impedisce anche che qualcuno la incapsuli
+			// in un iframe (protezione in profondità, anche se qui non ci
+			// sono pagine da "clickjackare").
+			csp := cfg.CSP
+			if csp == "" {
+				csp = "default-src 'none'; frame-ancestors 'none'"
+			}
+			h.Set("Content-Security-Policy", csp)
 
 			if cfg.HSTS {
 				// max-age=63072000 (2 anni) + includeSubDomains è il

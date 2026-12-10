@@ -39,7 +39,7 @@ func newTestSessionStore(t *testing.T) (*redisSessionStore, *miniredis.Miniredis
 func testSession() Session {
 	return Session{
 		UserID:  "u1",
-		Issuer:  "https://idp.example/realms/sigillo",
+		Issuer:  "https://idp.example/realms/vaulty",
 		Subject: "sub-123",
 	}
 }

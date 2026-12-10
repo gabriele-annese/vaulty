@@ -1,0 +1,146 @@
+name: vaulty-prod
+
+# Stack di produzione: Caddy (edge, TLS automatico) → app (immagine
+# costruita da ../Dockerfile, distroless non-root) → Postgres/Redis/Keycloak,
+# questi ultimi tre MAI esposti all'host (solo sulla rete interna "backend").
+# Vedi docs/DEPLOY.md per la procedura completa, incluse le variabili
+# d'ambiente OBBLIGATORIE elencate sotto (nessun default silenzioso per
+# nulla che riguardi un dominio o un segreto reale — stesso principio già
+# applicato a cmd/server/config.go).
+#
+# Variabili richieste in un file `.env` accanto a questo (vedi
+# `deploy/.env.example`): VAULTY_DOMAIN, VAULTY_IMAGE, VAULTY_IMAGE_TAG,
+# VAULTY_KEYCLOAK_CLIENT_SECRET, VAULTY_POSTGRES_PASSWORD,
+# VAULTY_KEYCLOAK_ADMIN_PASSWORD. Uso:
+#   docker compose -f deploy/compose.prod.yml --env-file deploy/.env up -d
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp" # HTTP/3
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - vaulty-caddy-data:/data
+      - vaulty-caddy-config:/config
+    environment:
+      VAULTY_DOMAIN: ${VAULTY_DOMAIN:?imposta un dominio reale in deploy/.env, nessun default}
+    depends_on:
+      app:
+        condition: service_healthy
+    networks: [edge, backend]
+    security_opt: ["no-new-privileges:true"]
+
+  app:
+    image: ${VAULTY_IMAGE:-ghcr.io/gabriele-annese/vaulty}:${VAULTY_IMAGE_TAG:?imposta il tag dell'immagine da rilasciare in deploy/.env}
+    restart: unless-stopped
+    environment:
+      VAULTY_ADDR: ":8080"
+      VAULTY_STORE: redis
+      VAULTY_PUBLIC_BASE_URL: "https://${VAULTY_DOMAIN:?}"
+      VAULTY_POSTGRES_DSN: "postgres://vaulty:${VAULTY_POSTGRES_PASSWORD:?imposta una password Postgres reale in deploy/.env}@postgres:5432/vaulty?sslmode=disable"
+      VAULTY_REDIS_URL: "redis://redis:6379"
+      VAULTY_KEYCLOAK_ISSUER_URL: "https://${VAULTY_DOMAIN:?}/idp/realms/vaulty"
+      VAULTY_KEYCLOAK_CLIENT_ID: "vaulty-bff"
+      VAULTY_KEYCLOAK_CLIENT_SECRET: ${VAULTY_KEYCLOAK_CLIENT_SECRET:?imposta il client secret reale di Keycloak in deploy/.env}
+      VAULTY_HSTS: "true"
+      VAULTY_LOG_LEVEL: "info"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks: [backend]
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "/vaulty", "--healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: vaulty
+      POSTGRES_USER: vaulty
+      POSTGRES_PASSWORD: ${VAULTY_POSTGRES_PASSWORD:?}
+    volumes:
+      - vaulty-postgres:/var/lib/postgresql/data
+      - ./postgres-init:/docker-entrypoint-initdb.d:ro
+    networks: [backend]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vaulty -d vaulty"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - vaulty-redis:/data
+    networks: [backend]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Keycloak dedicato per questa istanza: ragionevole per un team ≤20
+  # persone che non ha già un IdP condiviso altrove. Se l'organizzazione ha
+  # già un Keycloak (o un altro IdP OIDC), sostituire questo servizio con
+  # VAULTY_KEYCLOAK_ISSUER_URL puntato lì e rimuovere il servizio "keycloak"
+  # (e deploy/postgres-init/01-keycloak-db.sql) da questo file —
+  # internal/auth non ha alcuna dipendenza dal fatto che Keycloak sia o meno
+  # gestito da questo stesso compose.
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0
+    restart: unless-stopped
+    command: start --proxy-headers=xforwarded --hostname-strict=false
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${VAULTY_KEYCLOAK_ADMIN_PASSWORD:?imposta una password admin Keycloak reale in deploy/.env}
+      KC_DB: postgres
+      KC_DB_URL: "jdbc:postgresql://postgres:5432/keycloak"
+      KC_DB_USERNAME: vaulty
+      KC_DB_PASSWORD: ${VAULTY_POSTGRES_PASSWORD:?}
+      KC_HOSTNAME: "https://${VAULTY_DOMAIN:?}/idp/"
+      KC_HTTP_ENABLED: "true"
+      KC_HEALTH_ENABLED: "true"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [backend]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && echo -e 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q '200 OK' <&3"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
+networks:
+  # "edge": solo Caddy vi è collegato, è l'unico servizio che espone porte
+  # all'host. "backend": app/postgres/redis/keycloak, mai pubblicata —
+  # anche se un operatore aggiungesse per sbaglio una riga "ports:" a uno di
+  # questi servizi, resterebbe comunque isolato dall'host su questa rete
+  # dedicata (bridge interno Docker, non il default).
+  edge:
+  backend:
+    internal: true
+
+volumes:
+  vaulty-postgres:
+  vaulty-redis:
+  vaulty-caddy-data:
+  vaulty-caddy-config:

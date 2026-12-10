@@ -1,0 +1,13 @@
+.git
+.github
+.plan
+docs
+deploy
+*.md
+web/node_modules
+web/.svelte-kit
+web/test-results
+web/playwright-report
+web/e2e
+web/build
+bin

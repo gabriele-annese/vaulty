@@ -57,7 +57,7 @@ func freshDatabaseDSN(t *testing.T, baseDSN string) string {
 		t.Fatalf("freshDatabaseDSN: DSN non valido: %v", err)
 	}
 
-	dbName := fmt.Sprintf("sigillo_test_%d", time.Now().UnixNano())
+	dbName := fmt.Sprintf("vaulty_test_%d", time.Now().UnixNano())
 
 	adminURL := *u
 	adminURL.Path = "/postgres" // database amministrativo sempre presente, usato solo per CREATE/DROP DATABASE
@@ -267,6 +267,43 @@ func TestVaultHTTP_PersonalBootstrapThenCreateItem(t *testing.T) {
 	if rr.Code != http.StatusCreated {
 		t.Fatalf("creare un item DOPO il bootstrap: status = %d, body = %s (atteso 201)", rr.Code, rr.Body.String())
 	}
+
+	// 6. GET /api/vault/personal/key deve ritornare esattamente il blob
+	// caricato al passo 3 — questa è la rotta aggiunta per permettere di
+	// rileggere la propria chiave dopo un refresh, contro Postgres reale.
+	rr = doAs(t, sessions, handler, sess, http.MethodGet, "/api/vault/personal/key", nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("GET personal/key: status = %d, body = %s", rr.Code, rr.Body.String())
+	}
+	var keyResp struct {
+		WrappedKey string `json:"wrapped_key"`
+		KeyVersion int    `json:"key_version"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &keyResp); err != nil || keyResp.WrappedKey != "vk1.self-wrap" || keyResp.KeyVersion != 1 {
+		t.Fatalf("GET personal/key: risposta inattesa %+v (err=%v)", keyResp, err)
+	}
+
+	// 7. Cambio passphrase: PUT .../identity/passphrase sostituisce solo la
+	// chiave privata, GET /api/me/identity deve riflettere il nuovo blob
+	// con la stessa chiave pubblica.
+	rr = doAs(t, sessions, handler, sess, http.MethodPut, "/api/me/identity",
+		map[string]any{"public_key": "pub-" + u.ID, "encrypted_private_key": "pk1.vecchia"})
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("PUT identity: status = %d, body = %s", rr.Code, rr.Body.String())
+	}
+	rr = doAs(t, sessions, handler, sess, http.MethodPut, "/api/me/identity/passphrase",
+		map[string]any{"encrypted_private_key": "pk1.nuova"})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("PUT identity/passphrase: status = %d, body = %s", rr.Code, rr.Body.String())
+	}
+	rr = doAs(t, sessions, handler, sess, http.MethodGet, "/api/me/identity", nil)
+	var idResp struct {
+		PublicKey           string `json:"public_key"`
+		EncryptedPrivateKey string `json:"encrypted_private_key"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &idResp); err != nil || idResp.PublicKey != "pub-"+u.ID || idResp.EncryptedPrivateKey != "pk1.nuova" {
+		t.Fatalf("GET identity dopo il cambio passphrase: risposta inattesa %+v (err=%v)", idResp, err)
+	}
 }
 
 // TestVaultHTTP_CompanyBootstrapThenSecondMemberAndRotation riproduce lo
@@ -342,7 +379,39 @@ func TestVaultHTTP_CompanyBootstrapThenSecondMemberAndRotation(t *testing.T) {
 		t.Fatalf("GET company dopo il bootstrap di u1: key_version = %d (err=%v), atteso 1 — il bug #2 non è corretto se questo fallisce", state.KeyVersion, err)
 	}
 
-	// 3. u1 (ora abilitato alla versione corrente) carica la chiave per u2.
+	// 2.5. GET company/key per u1 deve ritornare esattamente il blob del
+	// bootstrap (rotta aggiunta per permettere di riprendere una rotazione
+	// o rileggere la propria chiave dopo un refresh).
+	rr = doAs(t, sessions, handler, sess1, http.MethodGet, "/api/vault/company/key", nil)
+	var keyResp struct {
+		WrappedKey string `json:"wrapped_key"`
+		KeyVersion int    `json:"key_version"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &keyResp); err != nil || keyResp.WrappedKey != "vk1.self-wrap-u1" || keyResp.KeyVersion != 1 {
+		t.Fatalf("GET company/key per u1: risposta inattesa %+v (err=%v)", keyResp, err)
+	}
+
+	// u2 fa l'onboarding della propria identità: senza questo, GET
+	// public-key per u2 (sotto) darebbe correttamente 404 — nel flusso
+	// reale il client di u1 deve poter leggere la chiave pubblica di u2
+	// PRIMA di poter wrappare la chiave di vault per lui.
+	rr = doAs(t, sessions, handler, sess2, http.MethodPut, "/api/me/identity",
+		map[string]any{"public_key": "pub-" + u2.ID, "encrypted_private_key": "pk1.enc-" + u2.ID})
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("PUT identity u2: status = %d, body = %s", rr.Code, rr.Body.String())
+	}
+	rr = doAs(t, sessions, handler, sess1, http.MethodGet, "/api/vault/company/members/"+u2.ID+"/public-key", nil)
+	var pubResp struct {
+		PublicKey string `json:"public_key"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &pubResp); err != nil || pubResp.PublicKey != "pub-"+u2.ID {
+		t.Fatalf("GET public-key u2: risposta inattesa %+v (err=%v)", pubResp, err)
+	}
+
+	// 3. u1 (ora abilitato alla versione corrente) carica la chiave per u2,
+	// usando la chiave pubblica appena letta (opaca per il server: qui
+	// simuliamo solo che il client l'abbia usata, non il wrap crittografico
+	// reale, che è compito di web/src/lib/crypto/vault.ts).
 	rr = doAs(t, sessions, handler, sess1, http.MethodPost, "/api/vault/company/members/"+u2.ID+"/key",
 		map[string]any{"wrapped_key": "vk1.wrap-u2-by-u1"})
 	if rr.Code != http.StatusOK {
@@ -371,5 +440,79 @@ func TestVaultHTTP_CompanyBootstrapThenSecondMemberAndRotation(t *testing.T) {
 		if !m.HasKey {
 			t.Fatalf("membro %s senza chiave dopo l'onboarding: %+v", m.UserID, membersResp.Members)
 		}
+	}
+
+	// 6. Rinnovo vero e proprio della chiave (il nome del test lo promette
+	// da tempo, ma fino a questa correzione non veniva mai esercitato
+	// davvero): questo è ESATTAMENTE il punto in cui un bug critico,
+	// invisibile ai test unitari contro il fake in memoria (che non
+	// riproduceva la distinzione active/rotating di
+	// vault_key_versions.status — vedi il commento su memStore in
+	// internal/vault/fakes_test.go), è stato trovato testando l'app in un
+	// browser vero contro Postgres reale: POST /rotate ripetuto creava
+	// all'infinito nuove versioni orfane (CurrentVersion resta sull'attiva
+	// vecchia per tutta la rotazione, quindi il vecchio controllo di
+	// idempotenza guardava sempre la versione sbagliata), e ogni tentativo
+	// reale di migrazione falliva con 409 (stesso motivo).
+	var rotateResp struct {
+		KeyVersion int    `json:"key_version"`
+		Status     string `json:"status"`
+	}
+	rr = doAs(t, sessions, handler, sess1, http.MethodPost, "/api/vault/company/rotate", nil)
+	if err := json.Unmarshal(rr.Body.Bytes(), &rotateResp); err != nil || rotateResp.Status != "started" || rotateResp.KeyVersion != 2 {
+		t.Fatalf("POST rotate: risposta inattesa %+v (err=%v, body=%s)", rotateResp, err, rr.Body.String())
+	}
+
+	// Ripetuta: deve restare un no-op idempotente su "2", mai una terza versione.
+	rr = doAs(t, sessions, handler, sess2, http.MethodPost, "/api/vault/company/rotate", nil)
+	if err := json.Unmarshal(rr.Body.Bytes(), &rotateResp); err != nil || rotateResp.Status != "rotating" || rotateResp.KeyVersion != 2 {
+		t.Fatalf("POST rotate ripetuta: risposta inattesa %+v (err=%v)", rotateResp, err)
+	}
+
+	// u1 genera/autoabilita la nuova chiave per sé, poi abilita u2.
+	rr = doAs(t, sessions, handler, sess1, http.MethodPost, "/api/vault/company/members/"+u1.ID+"/key",
+		map[string]any{"wrapped_key": "vk1.self-wrap-u1-v2"})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("u1 autoabilitazione a v2: status = %d, body = %s", rr.Code, rr.Body.String())
+	}
+	rr = doAs(t, sessions, handler, sess1, http.MethodPost, "/api/vault/company/members/"+u2.ID+"/key",
+		map[string]any{"wrapped_key": "vk1.wrap-u2-by-u1-v2"})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("u1 abilita u2 a v2: status = %d, body = %s", rr.Code, rr.Body.String())
+	}
+
+	// pending-items deve riportare l'unico item esistente (scritto da u2 a
+	// v1), con key_version=2 (la versione VERSO cui si migra).
+	rr = doAs(t, sessions, handler, sess1, http.MethodGet, "/api/vault/company/rotate/pending-items", nil)
+	var pendingResp struct {
+		KeyVersion int `json:"key_version"`
+		Items      []struct {
+			ID string `json:"id"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &pendingResp); err != nil || pendingResp.KeyVersion != 2 || len(pendingResp.Items) != 1 {
+		t.Fatalf("GET pending-items: risposta inattesa %+v (err=%v, body=%s)", pendingResp, err, rr.Body.String())
+	}
+	itemID := pendingResp.Items[0].ID
+
+	rr = doAs(t, sessions, handler, sess2, http.MethodPatch, "/api/vault/company/rotate/items/"+itemID,
+		map[string]any{"ciphertext": "vi1.scritto-da-u2-v2", "key_version": 2})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("PATCH rotate/items: status = %d, body = %s", rr.Code, rr.Body.String())
+	}
+
+	// La rotazione deve essersi auto-completata: la versione corrente è
+	// ora 2 per entrambi, e non resta nulla da migrare.
+	rr = doAs(t, sessions, handler, sess1, http.MethodGet, "/api/vault/company/key", nil)
+	if err := json.Unmarshal(rr.Body.Bytes(), &keyResp); err != nil || keyResp.KeyVersion != 2 || keyResp.WrappedKey != "vk1.self-wrap-u1-v2" {
+		t.Fatalf("GET company/key (u1) dopo il completamento: risposta inattesa %+v (err=%v)", keyResp, err)
+	}
+	rr = doAs(t, sessions, handler, sess2, http.MethodGet, "/api/vault/company/key", nil)
+	if err := json.Unmarshal(rr.Body.Bytes(), &keyResp); err != nil || keyResp.KeyVersion != 2 || keyResp.WrappedKey != "vk1.wrap-u2-by-u1-v2" {
+		t.Fatalf("GET company/key (u2) dopo il completamento: risposta inattesa %+v (err=%v)", keyResp, err)
+	}
+	rr = doAs(t, sessions, handler, sess1, http.MethodGet, "/api/vault/company/rotate/pending-items", nil)
+	if err := json.Unmarshal(rr.Body.Bytes(), &pendingResp); err != nil || len(pendingResp.Items) != 0 {
+		t.Fatalf("GET pending-items dopo il completamento dovrebbe essere vuoto: %+v (err=%v)", pendingResp, err)
 	}
 }

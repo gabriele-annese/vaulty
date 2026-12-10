@@ -1,0 +1,120 @@
+@import "tailwindcss";
+
+/* Il tema scuro è attivato dalla classe .dark su un antenato (tipicamente
+   <html>), non dalla sola media query prefers-color-scheme: è mode-watcher
+   (vedi web/src/lib/state) che applica quella classe, partendo dal sistema
+   per default e lasciando un interruttore manuale persistito. */
+@custom-variant dark (&:is(.dark *));
+
+/* Palette: valori OKLCH presi direttamente dalla scala di default di
+   Tailwind v4 (node_modules/tailwindcss/theme.css), non inventati — così
+   restano verificabili e coerenti con qualunque altro utility Tailwind che
+   li referenzi. Accento arancio (--primary) usato con parsimonia (azioni
+   principali, focus, vedi --ring); errori (--destructive) in rosso, un
+   colore distinto dall'accento come richiesto dal brief. */
+:root {
+	--radius: 0.625rem;
+
+	--background: oklch(1 0 0);
+	--foreground: oklch(14.5% 0 none);
+	--card: oklch(1 0 0);
+	--card-foreground: oklch(14.5% 0 none);
+	--popover: oklch(1 0 0);
+	--popover-foreground: oklch(14.5% 0 none);
+
+	/* orange-700: più scuro di orange-600 di default, per restare in AA
+	   anche quando lo stesso token è usato come testo diretto (link,
+	   variante "link" dei bottoni), non solo come sfondo di un bottone. */
+	--primary: oklch(55.3% 0.195 38.402);
+	--primary-foreground: oklch(1 0 0);
+
+	--secondary: oklch(97% 0 none);
+	--secondary-foreground: oklch(14.5% 0 none);
+	--muted: oklch(97% 0 none);
+	--muted-foreground: oklch(43.9% 0 none);
+
+	--destructive: oklch(57.7% 0.245 27.325);
+	--destructive-foreground: oklch(1 0 0);
+
+	--border: oklch(92.2% 0 none);
+	--input: oklch(92.2% 0 none);
+	--ring: oklch(55.3% 0.195 38.402);
+}
+
+.dark {
+	--background: oklch(14.5% 0 none);
+	--foreground: oklch(98.5% 0 none);
+	--card: oklch(20.5% 0 none);
+	--card-foreground: oklch(98.5% 0 none);
+	--popover: oklch(20.5% 0 none);
+	--popover-foreground: oklch(98.5% 0 none);
+
+	/* orange-500: più chiaro, per restare visibile su sfondo scuro; il
+	   testo sopra (--primary-foreground) torna scuro, non bianco, perché
+	   un arancio chiaro con testo bianco sopra non passerebbe AA. */
+	--primary: oklch(70.5% 0.213 47.604);
+	--primary-foreground: oklch(14.5% 0 none);
+
+	--secondary: oklch(26.9% 0 none);
+	--secondary-foreground: oklch(98.5% 0 none);
+	--muted: oklch(26.9% 0 none);
+	--muted-foreground: oklch(70.8% 0 none);
+
+	--destructive: oklch(63.7% 0.237 25.331);
+	--destructive-foreground: oklch(14.5% 0 none);
+
+	--border: oklch(26.9% 0 none);
+	--input: oklch(26.9% 0 none);
+	--ring: oklch(70.5% 0.213 47.604);
+}
+
+/* @theme inline espone le variabili sopra come utility Tailwind
+   (bg-primary, text-foreground, ecc.): i componenti shadcn-svelte già
+   installati le usano così, senza bisogno di toccare i loro file. */
+@theme inline {
+	--color-background: var(--background);
+	--color-foreground: var(--foreground);
+	--color-card: var(--card);
+	--color-card-foreground: var(--card-foreground);
+	--color-popover: var(--popover);
+	--color-popover-foreground: var(--popover-foreground);
+	--color-primary: var(--primary);
+	--color-primary-foreground: var(--primary-foreground);
+	--color-secondary: var(--secondary);
+	--color-secondary-foreground: var(--secondary-foreground);
+	--color-muted: var(--muted);
+	--color-muted-foreground: var(--muted-foreground);
+	--color-destructive: var(--destructive);
+	--color-destructive-foreground: var(--destructive-foreground);
+	--color-border: var(--border);
+	--color-input: var(--input);
+	--color-ring: var(--ring);
+
+	--radius-sm: calc(var(--radius) - 4px);
+	--radius-md: calc(var(--radius) - 2px);
+	--radius-lg: var(--radius);
+	--radius-xl: calc(var(--radius) + 4px);
+}
+
+/* D12 (.plan/DECISIONS.md): solo stack di font di sistema, nessun font
+   self-hosted — zero byte scaricati, zero rischio CSP. */
+body {
+	font-family: system-ui, -apple-system, "Segoe UI Variable", "Segoe UI", Roboto, Helvetica, Arial,
+		sans-serif;
+	background-color: var(--background);
+	color: var(--foreground);
+}
+
+/* Transizioni brevi ovunque, ma azzerate per chi ha chiesto di ridurre il
+   movimento (brief: "rispetto di prefers-reduced-motion") — una regola
+   globale invece di ripeterla per ogni componente. */
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		animation-duration: 0.01ms !important;
+		animation-iteration-count: 1 !important;
+		transition-duration: 0.01ms !important;
+		scroll-behavior: auto !important;
+	}
+}

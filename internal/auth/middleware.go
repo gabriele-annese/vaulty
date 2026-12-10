@@ -122,7 +122,7 @@ func RequireCompanyMember() func(http.Handler) http.Handler {
 // per sé, ma rende impossibile confondere questo controllo con un
 // meccanismo CSRF "standard" di qualche libreria/proxy che potrebbe
 // accettarne il nome comune senza la nostra stessa logica di validazione.
-const csrfHeaderName = "X-Sigillo-CSRF"
+const csrfHeaderName = "X-Vaulty-CSRF"
 
 // RequireCSRF implementa un SECONDO strato di difesa CSRF, indipendente da
 // SameSite=Lax sul cookie di sessione (vedi il commento su SessionCookieName
@@ -132,12 +132,12 @@ const csrfHeaderName = "X-Sigillo-CSRF"
 // renderebbe "same-site" un'origine che non dovremmo fidarci, o da CDN/proxy
 // che normalizzano gli header dei cookie in modo inatteso. Un controllo
 // applicativo che il browser NON invia automaticamente su una richiesta
-// cross-site (l'header custom X-Sigillo-CSRF, che richiede JavaScript
+// cross-site (l'header custom X-Vaulty-CSRF, che richiede JavaScript
 // nell'origine corretta per essere impostato, e il controllo esplicito di
 // Origin) è una garanzia indipendente da qualunque comportamento dei cookie.
 //
 // Richiede due condizioni, ENTRAMBE, altrimenti 403:
-//  1. l'header X-Sigillo-CSRF è presente ed è uguale, byte per byte, a
+//  1. l'header X-Vaulty-CSRF è presente ed è uguale, byte per byte, a
 //     Session.CSRFToken — confrontati a TEMPO COSTANTE
 //     (crypto/subtle.ConstantTimeCompare). Un confronto normale (==, o
 //     bytes.Equal) termina al primo byte diverso: un attaccante che potesse

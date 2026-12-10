@@ -97,6 +97,30 @@ func (uk *UserKeys) GetIdentity(ctx context.Context, userID string) (publicKey, 
 	return pub.String, priv.String, nil
 }
 
+// UpdatePrivateKey sostituisce SOLO encrypted_private_key (mai public_key,
+// vedi il commento su vault.UserKeyRepo.UpdatePrivateKey): il cambio della
+// passphrase di sblocco. A differenza di SetIdentity, qui la condizione è
+// "public_key IS NOT NULL" (deve esistere già un'identità da cambiare, non
+// stiamo creandone una) e non c'è nessun vincolo "una sola volta" — questo
+// metodo è pensato per essere chiamato quante volte serve.
+func (uk *UserKeys) UpdatePrivateKey(ctx context.Context, userID, newEncryptedPrivateKey string) error {
+	tag, err := uk.pool.Exec(ctx,
+		`UPDATE users SET encrypted_private_key = $2
+		 WHERE id = $1 AND public_key IS NOT NULL`,
+		userID, newEncryptedPrivateKey,
+	)
+	if err != nil {
+		return fmt.Errorf("pg: UpdatePrivateKey: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		// Utente inesistente o senza identità ancora impostata: in entrambi
+		// i casi "non c'è nulla da cambiare" (stessa semantica di
+		// GetIdentity/SetIdentity sopra).
+		return store.ErrNotFound
+	}
+	return nil
+}
+
 // GetPublicKey legge solo la chiave pubblica di userID: usata da altri
 // membri per wrappare una chiave di vault per lui (schema vk1.… di
 // docs/VAULT_FORMAT.md). Stessa semantica di ErrNotFound di GetIdentity

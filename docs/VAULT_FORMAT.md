@@ -38,7 +38,7 @@ CLI Go per il vault, questo documento resta la fonte di verità per scriverlo.
 | Codifica | base64url **senza padding** (RFC 4648 §5), identica a `FORMAT.md` | tutti i blob |
 
 **Browser richiesto**: X25519 via `crypto.subtle.generateKey`/`deriveBits` richiede Chrome
-133+, Firefox 130+, Safari 17.0+. Sigillo è uno strumento interno per un team di massimo
+133+, Firefox 130+, Safari 17.0+. Vaulty è uno strumento interno per un team di massimo
 20 persone invitate dall'admin, non un prodotto pubblico: si richiede un browser aggiornato,
 **senza fallback** a P-256 o a una libreria WASM per browser più vecchi (vedi `DECISIONS.md`
 D5). Se in futuro emergesse un bisogno reale di supportare browser non aggiornabili, questa
@@ -84,7 +84,7 @@ Layout dei byte prima della codifica base64url (83 byte totali):
 pk1.<base64url(versione || memoria || iterazioni || parallelismo || salt || nonce || ciphertext || tag)>
 ```
 
-AAD = ASCII `sigillo/vault/privatekey/v1`. Un AAD fisso è corretto qui: la chiave di
+AAD = ASCII `vaulty/vault/privatekey/v1`. Un AAD fisso è corretto qui: la chiave di
 cifratura è derivata da passphrase+salt univoci per ogni utente, quindi è già univoca per
 blob (vedi "Regola guida sull'AAD" sopra).
 
@@ -110,9 +110,9 @@ vk1.<base64url(eph_pub || nonce || ciphertext || tag)>
 Derivazione:
 ```
 shared  = X25519(eph_priv, dest_pub)
-aesKey  = HKDF-SHA256(ikm = shared, salt = eph_pub || dest_pub, info = "sigillo/vault/wrap/v1", length = 32)
+aesKey  = HKDF-SHA256(ikm = shared, salt = eph_pub || dest_pub, info = "vaulty/vault/wrap/v1", length = 32)
 ```
-AAD = ASCII `sigillo/vault/wrap/v1` (ridondante col binding già presente nel salt HKDF,
+AAD = ASCII `vaulty/vault/wrap/v1` (ridondante col binding già presente nel salt HKDF,
 mantenuto solo per uniformità di lettura con gli altri due formati di questo documento).
 
 Il vault **personale** usa questo stesso schema con un solo destinatario: l'utente stesso.
@@ -131,7 +131,7 @@ ciphertext al suo contesto esatto (vedi "Regola guida sull'AAD"):
 
 ```
 vi1.<base64url(nonce(12) || ciphertext || tag(16))>
-AAD = "sigillo/vault/item/v1" || 0x00 || vault_id || 0x00 || item_id || 0x00 || key_version (decimale ASCII)
+AAD = "vaulty/vault/item/v1" || 0x00 || vault_id || 0x00 || item_id || 0x00 || key_version (decimale ASCII)
 ```
 
 Il plaintext (prima della cifratura) è JSON UTF-8, nello stesso spirito di `FORMAT.md`

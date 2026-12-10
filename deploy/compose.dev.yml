@@ -1,0 +1,89 @@
+name: vaulty-dev
+
+# Stack di sviluppo locale: SOLO i tre servizi che Vaulty non può sostituire
+# con un fake (Postgres, Redis, Keycloak con un realm già pronto). Il server
+# applicativo stesso NON è qui di proposito: durante lo sviluppo si vuole
+# girare `go run ./cmd/server` (o `make run`) direttamente sull'host, non
+# dentro un container — iterazione più rapida, debugger collegabile,
+# nessuna build Docker per ogni modifica. `deploy/compose.prod.yml` è
+# l'equivalente "con l'app dentro", pensato per un deploy reale.
+#
+# Uso (vedi anche docs/SVILUPPO_LOCALE.md):
+#   docker compose -f deploy/compose.dev.yml up -d
+#   # poi, dalla radice del repo:
+#   VAULTY_POSTGRES_DSN="postgres://postgres:vaulty@localhost:5432/vaulty?sslmode=disable" \
+#   VAULTY_REDIS_URL="redis://localhost:6379" \
+#   VAULTY_KEYCLOAK_ISSUER_URL="http://localhost:9999/realms/vaulty" \
+#   VAULTY_KEYCLOAK_CLIENT_ID="vaulty-bff" \
+#   VAULTY_KEYCLOAK_CLIENT_SECRET="dev-secret-change-me" \
+#   VAULTY_PUBLIC_BASE_URL="http://localhost:8080" \
+#     make run
+#
+# Il realm importato (deploy/keycloak/vaulty-realm.json) crea già un client
+# confidential "vaulty-bff" e due utenti di prova: "alice" (non aziendale) e
+# "bob" (membro del gruppo /azienda) — vedi quel file per le password.
+# SOLO per sviluppo: segreti in chiaro, nessun TLS, dati non persistiti tra
+# un `down -v` e l'altro. Mai usare questo file per qualcosa che assomigli a
+# un ambiente reale.
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: vaulty
+      POSTGRES_PASSWORD: vaulty
+    ports:
+      - "5432:5432"
+    volumes:
+      - vaulty-dev-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d vaulty"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0
+    restart: unless-stopped
+    command: start-dev --import-realm
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      KC_HEALTH_ENABLED: "true"
+      # "external" (vedi il realm importato) richiede HTTPS solo per
+      # richieste non-locali: va bene http in sviluppo su localhost, non
+      # andrebbe mai bene così in un ambiente raggiungibile da altrove.
+      KC_HOSTNAME: localhost
+      KC_HOSTNAME_STRICT: "false"
+      KC_HTTP_ENABLED: "true"
+    ports:
+      - "9999:8080"
+    volumes:
+      - ./keycloak/vaulty-realm.json:/opt/keycloak/data/import/vaulty-realm.json:ro
+    healthcheck:
+      # Keycloak (dalla v26) espone gli endpoint di health SOLO sull'interfaccia
+      # di management, porta 9000 — MAI sulla 8080 principale (verificato
+      # avviando davvero il container: il log di avvio lo conferma
+      # esplicitamente). Non pubblicata fuori dal container di proposito
+      # (nessun bisogno che l'host la raggiunga), ma la healthcheck gira
+      # DENTRO il container stesso, quindi la raggiunge comunque.
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && echo -e 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q '200 OK' <&3"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
+volumes:
+  vaulty-dev-postgres:

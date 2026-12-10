@@ -1,26 +1,29 @@
 package vault
 
 import (
+	"errors"
 	"net/http"
+
+	"github.com/gabriele-annese/vaulty/internal/store"
 )
 
 // startOrContinueRotation implementa POST /api/vault/company/rotate.
 //
-// Scelte progettuali che vanno oltre la lettera di CONTRACTS.md (il
-// contratto fissa solo le firme di KeyRepo, non QUANDO l'handler deve
-// considerare una rotazione "già in corso" — lo documentiamo qui e nel
-// report finale):
+// "rotazione in corso" = esiste una versione con status='rotating' per
+// questo vault (keys.RotatingVersion(vaultID) != 0): è il campo che lo
+// schema (vault_key_versions.status) tiene appositamente per questo, fonte
+// di verità singola invece di una regola derivata da altri segnali.
 //
-//   - "rotazione in corso" = esistono ancora elementi alla versione
-//     precedente (items.ListByKeyVersion(vaultID, cur-1) non vuota) OPPURE
-//     esistono membri senza chiave alla versione corrente
-//     (keys.ListMembersMissingKey(vaultID, cur) non vuota). In quel caso la
-//     chiamata è un NO-OP idempotente: ritorniamo lo stato attuale senza
-//     incrementare di nuovo la versione — è esattamente la proprietà di
-//     idempotenza richiesta ("avvia/continua una rotazione"), e protegge da
+//   - Se è in corso, la chiamata è un NO-OP idempotente: ritorniamo la
+//     versione rotating esistente senza incrementare di nuovo — protegge da
 //     un doppio click o da due membri che premono "ruota" nello stesso
 //     momento, che altrimenti produrrebbe due incrementi di versione
-//     inutili.
+//     inutili (bug corretto: la versione precedente di questo handler
+//     derivava "è in corso?" da CurrentVersion, che per costruzione resta
+//     sulla versione ATTIVA vecchia per tutta la rotazione — vedi il
+//     commento su CurrentVersion in internal/store/pg/keys.go — quindi quel
+//     controllo guardava sempre la versione sbagliata e non rilevava MAI
+//     una rotazione già in corso, creandone una nuova a ogni chiamata).
 //   - Se nessuna rotazione risulta in corso, chiamiamo KeyRepo.StartRotation
 //     per avviarne una NUOVA: questo è il comportamento esplicitamente
 //     richiesto quando un membro corrente vuole far partire una rotazione
@@ -45,38 +48,47 @@ func (s *Server) startOrContinueRotation(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	cur, err := s.keys.CurrentVersion(r.Context(), vaultID)
+	active, err := s.keys.CurrentVersion(r.Context(), vaultID)
 	if err != nil {
 		s.internalErr(w, "rotate: CurrentVersion fallita", err)
 		return
 	}
-	if cur == 0 {
+	if active == 0 {
 		writeErr(w, http.StatusConflict, "nessuna versione di chiave esiste ancora: inizializza prima una chiave (vedi members/key)")
 		return
 	}
 
-	if cur > 1 {
-		pending, err := s.items.ListByKeyVersion(r.Context(), vaultID, cur-1)
-		if err != nil {
-			s.internalErr(w, "rotate: ListByKeyVersion fallita", err)
-			return
-		}
-		if len(pending) > 0 {
-			writeJSON(w, http.StatusOK, map[string]any{"key_version": cur, "status": "rotating"})
-			return
-		}
-	}
-	missingKeys, err := s.keys.ListMembersMissingKey(r.Context(), vaultID, cur)
+	rotating, err := s.keys.RotatingVersion(r.Context(), vaultID)
 	if err != nil {
-		s.internalErr(w, "rotate: ListMembersMissingKey fallita", err)
+		s.internalErr(w, "rotate: RotatingVersion fallita", err)
 		return
 	}
-	if len(missingKeys) > 0 {
-		writeJSON(w, http.StatusOK, map[string]any{"key_version": cur, "status": "rotating"})
+	if rotating > 0 {
+		writeJSON(w, http.StatusOK, map[string]any{"key_version": rotating, "status": "rotating"})
 		return
 	}
 
 	newVer, err := s.keys.StartRotation(r.Context(), vaultID, sess.UserID)
+	if errors.Is(err, store.ErrExists) {
+		// Qualcun altro ha vinto la corsa tra il controllo RotatingVersion
+		// sopra (che per questa richiesta ha visto 0) e questa chiamata:
+		// un'altra richiesta concorrente ha creato la versione rotating nel
+		// frattempo (vedi il commento su store.ErrExists in
+		// internal/store/pg/keys.go — l'indice parziale a livello di
+		// database è l'UNICA cosa che rende impossibile una seconda
+		// versione rotating simultanea; il controllo sopra da solo non
+		// basta). Non è un errore: è esattamente lo stesso esito idempotente
+		// "rotazione già in corso" che avremmo risposto se l'avessimo vista
+		// fin da subito — rileggiamo RotatingVersion per sapere a quale
+		// versione rispondere.
+		rotating, rvErr := s.keys.RotatingVersion(r.Context(), vaultID)
+		if rvErr != nil {
+			s.internalErr(w, "rotate: RotatingVersion (dopo corsa persa) fallita", rvErr)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"key_version": rotating, "status": "rotating"})
+		return
+	}
 	if err != nil {
 		s.internalErr(w, "rotate: StartRotation fallita", err)
 		return
@@ -93,10 +105,16 @@ func (s *Server) startOrContinueRotation(w http.ResponseWriter, r *http.Request)
 }
 
 // pendingRotationItems implementa GET /api/vault/company/rotate/pending-items:
-// gli elementi ancora cifrati con la versione IMMEDIATAMENTE precedente a
-// quella corrente. Se cur<=1 non esiste una versione precedente da
-// migrare: ritorniamo una lista vuota invece di interrogare il repository
-// con una versione 0 o negativa priva di significato.
+// gli elementi ancora cifrati con la versione ATTIVA (vecchia) mentre una
+// rotazione verso una nuova versione è in corso. Se non è in corso nessuna
+// rotazione (keys.RotatingVersion == 0), non esiste nulla da migrare:
+// ritorniamo una lista vuota invece di interrogare il repository con una
+// versione priva di significato. "key_version" nella risposta è la
+// versione VERSO cui si sta migrando (quella rotating, se una rotazione è
+// in corso; altrimenti la versione attiva corrente) — è il valore che il
+// frontend confronta con la propria `keyVersion` per decidere se può
+// davvero eseguire una migrazione (vedi avviaORiprendiRinnovo in
+// web/src/routes/vault/aziendale/+page.svelte).
 func (s *Server) pendingRotationItems(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.requireCompanyMember(w, r); !ok {
 		return
@@ -106,15 +124,23 @@ func (s *Server) pendingRotationItems(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	cur, err := s.keys.CurrentVersion(r.Context(), vaultID)
+	active, err := s.keys.CurrentVersion(r.Context(), vaultID)
 	if err != nil {
 		s.internalErr(w, "pending-items: CurrentVersion fallita", err)
 		return
 	}
 
+	rotating, err := s.keys.RotatingVersion(r.Context(), vaultID)
+	if err != nil {
+		s.internalErr(w, "pending-items: RotatingVersion fallita", err)
+		return
+	}
+
 	var items []Item
-	if cur > 1 {
-		items, err = s.items.ListByKeyVersion(r.Context(), vaultID, cur-1)
+	target := active
+	if rotating > 0 {
+		target = rotating
+		items, err = s.items.ListByKeyVersion(r.Context(), vaultID, active)
 		if err != nil {
 			s.internalErr(w, "pending-items: ListByKeyVersion fallita", err)
 			return
@@ -122,7 +148,7 @@ func (s *Server) pendingRotationItems(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"key_version": cur,
+		"key_version": target,
 		"items":       toItemViews(items),
 	})
 }
@@ -156,13 +182,13 @@ func (s *Server) migrateRotationItem(w http.ResponseWriter, r *http.Request) {
 	}
 	itemID := r.PathValue("id")
 
-	cur, err := s.keys.CurrentVersion(r.Context(), vaultID)
+	rotating, err := s.keys.RotatingVersion(r.Context(), vaultID)
 	if err != nil {
-		s.internalErr(w, "migrate-item: CurrentVersion fallita", err)
+		s.internalErr(w, "migrate-item: RotatingVersion fallita", err)
 		return
 	}
-	if cur == 0 {
-		writeErr(w, http.StatusConflict, "nessuna versione di chiave corrente")
+	if rotating == 0 {
+		writeErr(w, http.StatusConflict, "nessun rinnovo della chiave è in corso")
 		return
 	}
 
@@ -174,8 +200,14 @@ func (s *Server) migrateRotationItem(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "ciphertext obbligatorio")
 		return
 	}
-	if req.KeyVersion != cur {
-		writeErr(w, http.StatusConflict, "key_version deve corrispondere alla versione corrente del vault")
+	if req.KeyVersion != rotating {
+		// Bug corretto: questo controllo confrontava prima con
+		// CurrentVersion (la versione ATTIVA vecchia, verso cui nessuna
+		// migrazione deve mai scrivere) invece che con la versione
+		// rotating (quella verso cui si migra davvero) — rifiutava quindi
+		// SEMPRE ogni migrazione reale con 409, rendendo la rotazione
+		// irraggiungibile oltre il suo avvio.
+		writeErr(w, http.StatusConflict, "key_version deve corrispondere alla versione verso cui è in corso il rinnovo")
 		return
 	}
 
@@ -205,19 +237,32 @@ func (s *Server) migrateRotationItem(w http.ResponseWriter, r *http.Request) {
 		Metadata:    map[string]any{"key_version": req.KeyVersion},
 	})
 
-	// Se non resta più nessun elemento alla vecchia versione, la rotazione
-	// è completa: marchiamo la vecchia versione come superata.
-	if cur > 1 {
-		remaining, err := s.items.ListByKeyVersion(r.Context(), vaultID, cur-1)
-		if err != nil {
-			s.internalErr(w, "migrate-item: ListByKeyVersion (verifica completamento) fallita", err)
+	// Se non resta più nessun elemento alla vecchia versione attiva, la
+	// rotazione è completa: promuoviamo la versione rotating ad active
+	// (CompleteRotation ritira da sola la vecchia attiva, vedi il suo
+	// commento in internal/store/pg/keys.go).
+	//
+	// Bug corretto: la versione precedente di questo blocco calcolava "la
+	// vecchia versione" come cur-1 con cur=CurrentVersion() (l'attiva, che
+	// qui non si muove mai durante una rotazione) — cur-1 non è mai la
+	// versione vecchia reale, e la chiamata a CompleteRotation che ne
+	// derivava non promuoveva mai correttamente la nuova versione,
+	// lasciando la rotazione bloccata in stato 'rotating' per sempre anche
+	// dopo l'ultima migrazione.
+	active, err := s.keys.CurrentVersion(r.Context(), vaultID)
+	if err != nil {
+		s.internalErr(w, "migrate-item: CurrentVersion (verifica completamento) fallita", err)
+		return
+	}
+	remaining, err := s.items.ListByKeyVersion(r.Context(), vaultID, active)
+	if err != nil {
+		s.internalErr(w, "migrate-item: ListByKeyVersion (verifica completamento) fallita", err)
+		return
+	}
+	if len(remaining) == 0 {
+		if err := s.keys.CompleteRotation(r.Context(), vaultID, rotating); err != nil {
+			s.internalErr(w, "migrate-item: CompleteRotation fallita", err)
 			return
-		}
-		if len(remaining) == 0 {
-			if err := s.keys.CompleteRotation(r.Context(), vaultID, cur-1); err != nil {
-				s.internalErr(w, "migrate-item: CompleteRotation fallita", err)
-				return
-			}
 		}
 	}
 

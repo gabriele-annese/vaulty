@@ -1,0 +1,948 @@
+<script lang="ts">
+	// Vista del vault aziendale: elementi condivisi col gruppo aziendale, membri in attesa
+	// di accesso crittografico, rinnovo della chiave. La sezione "Elementi" ricalca
+	// deliberatamente lo stesso elenco/apertura/creazione/modifica/eliminazione del vault
+	// personale (routes/vault/personale/+page.svelte), riusando gli stessi componenti
+	// condivisi (#lib/components/vault/item-form.svelte, confirm-dialog.svelte): la UX deve
+	// essere identica, cambia solo quale chiave e quale endpoint si usano.
+	//
+	// Differenza cruciale rispetto al personale: lì +layout.svelte garantisce già
+	// vaultKeys.personalVaultKey prima di arrivare qui. Il vault aziendale NON è coperto da
+	// quel gate (non tutti gli utenti sono membri aziendali): lo sblocco è LAZY e vive qui,
+	// in inizializzaVault() — vedi anche il commento nel gate generale, +layout.svelte.
+	import { onMount } from 'svelte';
+	import { decryptItem, encryptItem, wrapVaultKey, unwrapVaultKey, type ItemContext } from '#lib/crypto/vault.ts';
+	import { b64urlDecode, generateKey } from '#lib/crypto/crypto.ts';
+	import { session } from '#lib/state/session.svelte.ts';
+	import { vaultKeys } from '#lib/state/vault-keys.svelte.ts';
+	import {
+		createItem,
+		deleteItem,
+		encodeItemContent,
+		decodeItemContent,
+		listItems,
+		updateItem,
+		type VaultItem,
+		type VaultItemContent
+	} from '#lib/api/vault-shared.ts';
+	import {
+		getCompanyVaultStatus,
+		getCompanyKey,
+		listCompanyMembers,
+		getMemberPublicKey,
+		putMemberKey,
+		startOrContinueRotation,
+		listPendingRotationItems,
+		migrateRotationItem,
+		type CompanyMember
+	} from '#lib/api/vault-company.ts';
+	import * as Card from '#lib/components/ui/card/index.ts';
+	import { Button } from '#lib/components/ui/button/index.ts';
+	import { Alert, AlertTitle, AlertDescription } from '#lib/components/ui/alert/index.ts';
+	import { Badge } from '#lib/components/ui/badge/index.ts';
+	import * as Tabs from '#lib/components/ui/tabs/index.ts';
+	import * as Dialog from '#lib/components/ui/dialog/index.ts';
+	import ItemForm from '#lib/components/vault/item-form.svelte';
+	import ConfirmDialog from '#lib/components/vault/confirm-dialog.svelte';
+	import PlusIcon from '@lucide/svelte/icons/plus';
+	import PencilIcon from '@lucide/svelte/icons/pencil';
+	import TrashIcon from '@lucide/svelte/icons/trash';
+	import FileTextIcon from '@lucide/svelte/icons/file-text';
+	import FileIcon from '@lucide/svelte/icons/file';
+	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
+
+	const BASE = '/api/vault/company' as const;
+
+	// ---------- sblocco lazy del vault aziendale ----------
+
+	let inizializzazione = $state(true);
+	let erroreInizializzazione = $state<string | null>(null);
+	// true se nessuno ha ancora mai stabilito una chiave per questo vault (key_version del
+	// server è 0): in quel caso l'unica azione sensata è "attiva il vault", non "attendi".
+	let vaultDaAttivare = $state(false);
+	let attivazioneInCorso = $state(false);
+
+	let vaultId = $state<string | null>(null);
+	// La versione della chiave di vault che `vaultKeys.companyVaultKey` rappresenta IN
+	// QUESTO MOMENTO. Non è ridondante con `elementiPendentiVersioneNuova` più sotto: durante
+	// un rinnovo può restare ferma alla versione vecchia anche se la versione "verso cui si
+	// migra" è già avanzata, finché qualcuno non ci abilita alla nuova (vedi "Rinnovo della
+	// chiave" più sotto). Serve per sapere con quale numero cifrare un nuovo elemento (fa
+	// parte dell'AAD, docs/VAULT_FORMAT.md) e per capire se possiamo aiutare a completare un
+	// rinnovo in corso.
+	//
+	// ATTENZIONE: il confronto giusto per "sono allineato alla versione più recente?" è
+	// `keyVersion !== elementiPendentiVersioneNuova`, MAI contro il `key_version` ritornato da
+	// GET /api/vault/company/members — quel campo riflette deliberatamente la versione ATTIVA
+	// (vecchia) per TUTTA la durata di un rinnovo (vedi il commento su CurrentVersion in
+	// internal/store/pg/keys.go), quindi non si allinea mai a `keyVersion` finché il rinnovo
+	// non si completa, anche quando l'utente corrente È già abilitato alla nuova chiave: bug
+	// trovato testando l'app in un browser vero (il banner "in attesa di accesso" restava
+	// visibile per sempre anche subito dopo l'autoabilitazione).
+	let keyVersion = $state<number | null>(null);
+
+	onMount(() => {
+		inizializzaVault();
+	});
+
+	async function inizializzaVault() {
+		inizializzazione = true;
+		erroreInizializzazione = null;
+		try {
+			// Rifatta sempre, anche se `vaultKeys.companyVaultKey` è già popolata da una
+			// visita precedente a questa pagina nella stessa sessione del browser: a
+			// differenza di `vaultKeys` (singleton condiviso), `keyVersion` qui sopra è
+			// uno $state LOCALE a questo componente e si azzera a ogni remount — senza
+			// questo refetch perderemmo il numero di versione associato alla chiave già in
+			// mano. Il costo (un unwrap ECIES in più) è trascurabile, e in cambio
+			// recuperiamo gratis anche il caso in cui un collega ci abbia abilitati a una
+			// versione più recente mentre eravamo altrove nella SPA.
+			const k = await getCompanyKey(); // senza `version`: quella corrente
+			if (k) {
+				vaultKeys.companyVaultKey = await unwrapVaultKey(k.wrappedKey, vaultKeys.identityPrivateKey!);
+				keyVersion = k.keyVersion;
+				const status = await getCompanyVaultStatus();
+				vaultId = status.id;
+				// caricaElementiPendenti() va richiamata insieme a caricaMembri() (non solo
+				// da dentro il tab "Rinnovo della chiave"): è l'unica fonte che riporta la
+				// versione VERSO cui si sta eventualmente migrando (vedi il commento su
+				// `keyVersion` più sopra) — senza questo, chi non visita mai quel tab
+				// vedrebbe `elementiPendentiVersioneNuova` restare a 0 per sempre.
+				await Promise.all([load(), caricaMembri(), caricaElementiPendenti()]);
+			} else {
+				// 404: non abbiamo (ancora) una copia crittografica. Il motivo può essere
+				// "nessuno ha mai inizializzato la chiave" (key_version===0 lato server)
+				// oppure "sei in attesa che un collega ti abiliti" — li distinguiamo con la
+				// stessa chiamata che la pagina farebbe comunque per la sezione Membri.
+				vaultKeys.companyVaultKey = null;
+				const m = await listCompanyMembers();
+				vaultDaAttivare = m.keyVersion === 0;
+			}
+		} catch (err) {
+			console.error('inizializzaVault: fallita', err);
+			erroreInizializzazione = 'Non è stato possibile verificare il tuo accesso al vault aziendale.';
+		} finally {
+			inizializzazione = false;
+		}
+	}
+
+	/**
+	 * Bootstrap: il primissimo membro stabilisce la chiave iniziale del vault aziendale,
+	 * wrappandola per se stesso. Stesso endpoint (`putMemberKey`) usato per abilitare un
+	 * collega: qui il destinatario è semplicemente se stessi, e il server (vedi
+	 * internal/vault/company.go::putMemberKey, caso "bootstrapping") riconosce che nessuna
+	 * versione esiste ancora e la crea al volo.
+	 */
+	async function attivaVault() {
+		attivazioneInCorso = true;
+		erroreInizializzazione = null;
+		try {
+			const nuovaChiave = generateKey();
+			const wrapped = await wrapVaultKey(nuovaChiave, vaultKeys.identityPublicKey!);
+			const { keyVersion: v } = await putMemberKey(session.user!.user_id, wrapped);
+			// Non serve richiamare getCompanyKey: la chiave appena generata è già quella
+			// giusta, l'abbiamo in mano.
+			vaultKeys.companyVaultKey = nuovaChiave;
+			keyVersion = v;
+			const status = await getCompanyVaultStatus();
+			vaultId = status.id;
+			vaultDaAttivare = false;
+			await Promise.all([load(), caricaMembri(), caricaElementiPendenti()]);
+		} catch (err) {
+			console.error('attivaVault: fallita', err);
+			erroreInizializzazione = 'Non è stato possibile attivare il vault aziendale.';
+		} finally {
+			attivazioneInCorso = false;
+		}
+	}
+
+	// ---------- elementi ----------
+	//
+	// Stesso approccio del vault personale: una riga della lista porta SOLO titolo e tipo
+	// in chiaro (decifrati una volta al caricamento, sequenzialmente — mai in parallelo, e
+	// mai il resto del contenuto); il contenuto completo si decifra di nuovo solo quando
+	// l'utente apre o modifica quello specifico elemento.
+	interface ListEntry {
+		item: VaultItem;
+		title: string;
+		type: 'text' | 'file';
+		/** true se la decifratura per questa riga è fallita (chiave/versione/AAD non combacia). */
+		broken: boolean;
+	}
+
+	let entries = $state<ListEntry[]>([]);
+	let loading = $state(false);
+	let loadError = $state<string | null>(null);
+
+	let formOpen = $state(false);
+	let formMode = $state<'create' | 'edit'>('create');
+	let formInitial = $state<VaultItemContent | undefined>(undefined);
+	let formBusy = $state(false);
+	let formError = $state<string | null>(null);
+	let editingItem = $state<VaultItem | null>(null);
+
+	let viewOpen = $state(false);
+	let viewTitle = $state('');
+	let viewContent = $state<VaultItemContent | null>(null);
+	let viewFileUrl = $state<string | null>(null);
+	let viewError = $state<string | null>(null);
+
+	let deleteOpen = $state(false);
+	let deleteTarget = $state<VaultItem | null>(null);
+	let deleteBusy = $state(false);
+	let deleteError = $state<string | null>(null);
+
+	function itemContext(item: Pick<VaultItem, 'vaultId' | 'id' | 'keyVersion'>): ItemContext {
+		return { vaultId: item.vaultId, itemId: item.id, keyVersion: item.keyVersion };
+	}
+
+	async function decryptFull(item: VaultItem): Promise<VaultItemContent> {
+		const pt = await decryptItem(item.ciphertext, vaultKeys.companyVaultKey!, itemContext(item));
+		return decodeItemContent(pt);
+	}
+
+	async function load() {
+		loading = true;
+		loadError = null;
+		try {
+			const items = await listItems(BASE);
+			const out: ListEntry[] = [];
+			for (const item of items) {
+				try {
+					const content = await decryptFull(item);
+					out.push({ item, title: content.title, type: content.t, broken: false });
+				} catch (err) {
+					console.error('vault aziendale: decifratura elemento fallita per la lista', item.id, err);
+					out.push({ item, title: '(elemento illeggibile)', type: 'text', broken: true });
+				}
+			}
+			entries = out;
+		} catch (err) {
+			console.error('vault aziendale: caricamento elementi fallito', err);
+			loadError = 'Non è stato possibile caricare gli elementi del vault aziendale.';
+		} finally {
+			loading = false;
+		}
+	}
+
+	function openCreate() {
+		formMode = 'create';
+		formInitial = undefined;
+		formError = null;
+		editingItem = null;
+		formOpen = true;
+	}
+
+	async function openEdit(entry: ListEntry) {
+		formError = null;
+		try {
+			const content = await decryptFull(entry.item);
+			formMode = 'edit';
+			formInitial = content;
+			editingItem = entry.item;
+			formOpen = true;
+		} catch (err) {
+			console.error('vault aziendale: apertura in modifica fallita', entry.item.id, err);
+			loadError = 'Non è stato possibile leggere questo elemento per modificarlo.';
+		}
+	}
+
+	async function openView(entry: ListEntry) {
+		viewError = null;
+		viewContent = null;
+		if (viewFileUrl) {
+			URL.revokeObjectURL(viewFileUrl);
+			viewFileUrl = null;
+		}
+		viewOpen = true;
+		viewTitle = entry.title;
+		try {
+			const content = await decryptFull(entry.item);
+			viewContent = content;
+			if (content.t === 'file') {
+				const bytes = b64urlDecode(content.d);
+				const blob = new Blob([new Uint8Array(bytes)], { type: content.m || 'application/octet-stream' });
+				viewFileUrl = URL.createObjectURL(blob);
+			}
+		} catch (err) {
+			console.error('vault aziendale: apertura elemento fallita', entry.item.id, err);
+			viewError = 'Non è stato possibile decifrare questo elemento con la chiave che hai in questo momento.';
+		}
+	}
+
+	function closeView() {
+		viewOpen = false;
+		viewContent = null;
+		if (viewFileUrl) {
+			URL.revokeObjectURL(viewFileUrl);
+			viewFileUrl = null;
+		}
+	}
+
+	async function submitForm(content: VaultItemContent) {
+		if (vaultId === null || keyVersion === null) {
+			formError = 'Il vault non è ancora pronto. Riprova più tardi.';
+			return;
+		}
+		formBusy = true;
+		formError = null;
+		try {
+			const bytes = encodeItemContent(content);
+
+			if (editingItem === null) {
+				// PROBLEMA: l'AAD di un elemento lega il ciphertext al suo item_id esatto
+				// (VAULT_FORMAT.md), ma l'id lo assegna SOLO il server alla creazione — non
+				// possiamo conoscerlo prima di cifrare. Soluzione (stessa del vault
+				// personale): cifriamo con un id "placeholder" generato qui per poter
+				// chiamare createItem — il server non guarda dentro il ciphertext, per lui
+				// è un blob opaco — poi, appena arriva l'id VERO nella risposta, ricifriamo
+				// immediatamente con quello e correggiamo con una updateItem.
+				const placeholderId = crypto.randomUUID();
+				const placeholderCiphertext = await encryptItem(bytes, vaultKeys.companyVaultKey!, {
+					vaultId,
+					itemId: placeholderId,
+					keyVersion
+				});
+				const created = await createItem(BASE, keyVersion, placeholderCiphertext);
+				if (created.id !== placeholderId) {
+					const realCiphertext = await encryptItem(bytes, vaultKeys.companyVaultKey!, {
+						vaultId,
+						itemId: created.id,
+						keyVersion
+					});
+					await updateItem(BASE, created.id, keyVersion, realCiphertext);
+				}
+			} else {
+				const ciphertext = await encryptItem(bytes, vaultKeys.companyVaultKey!, {
+					vaultId,
+					itemId: editingItem.id,
+					keyVersion
+				});
+				await updateItem(BASE, editingItem.id, keyVersion, ciphertext);
+			}
+
+			formOpen = false;
+			await load();
+		} catch (err) {
+			console.error('vault aziendale: salvataggio elemento fallito', err);
+			formError = "Non è stato possibile salvare l'elemento. Riprova più tardi.";
+		} finally {
+			formBusy = false;
+		}
+	}
+
+	function askDelete(entry: ListEntry) {
+		deleteTarget = entry.item;
+		deleteError = null;
+		deleteOpen = true;
+	}
+
+	async function confirmDelete() {
+		if (!deleteTarget) return;
+		deleteBusy = true;
+		deleteError = null;
+		try {
+			await deleteItem(BASE, deleteTarget.id);
+			deleteOpen = false;
+			deleteTarget = null;
+			await load();
+		} catch (err) {
+			console.error('vault aziendale: eliminazione elemento fallita', err);
+			deleteError = "Non è stato possibile eliminare l'elemento. Riprova più tardi.";
+		} finally {
+			deleteBusy = false;
+		}
+	}
+
+	// ---------- membri ----------
+
+	let membri = $state<CompanyMember[]>([]);
+	let membriCaricamento = $state(false);
+	let membriErrore = $state<string | null>(null);
+	let abilitazioneInCorsoId = $state<string | null>(null);
+	let abilitazioneErrore = $state<Record<string, string>>({});
+
+	async function caricaMembri() {
+		membriCaricamento = true;
+		membriErrore = null;
+		try {
+			const r = await listCompanyMembers();
+			membri = r.members;
+		} catch (err) {
+			console.error('caricaMembri: fallita', err);
+			membriErrore = 'Non è stato possibile caricare l’elenco dei membri.';
+		} finally {
+			membriCaricamento = false;
+		}
+	}
+
+	/**
+	 * Abilita un collega alla versione più recente della chiave (quella attiva in stato
+	 * stazionario, quella verso cui si sta migrando se un rinnovo è in corso — vedi
+	 * `elementiPendentiVersioneNuova`). Richiede che NOI stessi si possieda già la chiave a
+	 * quella stessa versione (`keyVersion === elementiPendentiVersioneNuova`): se siamo
+	 * rimasti indietro (es. un rinnovo è in corso e non siamo ancora stati ri-abilitati noi
+	 * stessi), wrappare la chiave VECCHIA che abbiamo in mano sotto l'etichetta della versione
+	 * NUOVA produrrebbe un blob che nessuno — nemmeno il destinatario — potrà mai decifrare
+	 * correttamente. Meglio bloccare qui con un messaggio chiaro piuttosto che scrivere un
+	 * dato silenziosamente inutilizzabile.
+	 */
+	async function abilitaMembro(userId: string) {
+		abilitazioneErrore = { ...abilitazioneErrore, [userId]: '' };
+		if (vaultKeys.companyVaultKey === null || keyVersion !== elementiPendentiVersioneNuova) {
+			abilitazioneErrore = {
+				...abilitazioneErrore,
+				[userId]:
+					'Devi prima avere tu stesso la chiave più recente del vault aziendale: chiedi a un altro collega abilitato di occuparsene, oppure riprova dopo che qualcuno ti avrà abilitato.'
+			};
+			return;
+		}
+		abilitazioneInCorsoId = userId;
+		try {
+			const pub = await getMemberPublicKey(userId);
+			if (!pub) {
+				abilitazioneErrore = {
+					...abilitazioneErrore,
+					[userId]: 'Questo collega deve prima accedere e configurare il proprio vault personale.'
+				};
+				return;
+			}
+			const wrapped = await wrapVaultKey(vaultKeys.companyVaultKey, b64urlDecode(pub));
+			await putMemberKey(userId, wrapped);
+			await Promise.all([caricaMembri(), caricaElementiPendenti()]);
+		} catch (err) {
+			console.error('abilitaMembro: fallita', err);
+			abilitazioneErrore = {
+				...abilitazioneErrore,
+				[userId]: 'Non è stato possibile completare l’abilitazione. Riprova più tardi.'
+			};
+		} finally {
+			abilitazioneInCorsoId = null;
+		}
+	}
+
+	// ---------- rinnovo della chiave (rotazione) ----------
+	//
+	// PUNTO DELICATO — chi genera la nuova chiave simmetrica, e quando.
+	//
+	// Verificato leggendo internal/store/pg/keys.go::StartRotation: l'unica cosa che il
+	// server fa è inserire una nuova riga di VERSIONE (vault_key_versions, status=
+	// 'rotating'), senza alcun materiale crittografico — il server non genera mai chiavi
+	// (non potrebbe nemmeno: non ha mai visto la chiave di vault in chiaro). La nuova
+	// chiave simmetrica deve quindi nascere SEMPRE lato client, e sempre nello stesso
+	// momento: solo il membro la cui chiamata a startOrContinueRotation riceve
+	// `status:'started'` (cioè ha davvero appena fatto avanzare la versione, non uno che si
+	// accoda a una già in corso) sa per certo che nessuno conosce ancora quella chiave — è
+	// lui a doverla generare e a wrapparla immediatamente per se stesso (altrimenti la
+	// versione nuova resterebbe senza NESSUN membro abilitato, nemmeno chi l'ha creata).
+	//
+	// Se invece la risposta è `status:'rotating'`, la rotazione era già in corso: qualcun
+	// altro l'ha avviata e NOI non conosciamo quella chiave. In quel caso proviamo comunque
+	// a recuperarla con una GET (potremmo essere già stati abilitati da un collega nel
+	// frattempo); se non c'è, restiamo "in attesa" per tutto ciò che richiederebbe la
+	// chiave nuova (creare/migrare elementi), ma possiamo ancora aiutare: possiamo abilitare
+	// ALTRI membri SOLO se e quando possediamo noi stessi la chiave nuova (vedi
+	// abilitaMembro), e possiamo sempre vedere la lista di chi è ancora in attesa.
+	//
+	// Questa stessa funzione serve sia per AVVIARE sia per RIPRENDERE sia per AGGIORNARE lo
+	// stato di un rinnovo già in corso: l'endpoint è idempotente (internal/vault/rotation.go),
+	// quindi richiamarla più volte, da chiunque, in qualunque momento, non crea una terza
+	// versione né duplica nulla — è esattamente la garanzia che rende sicuro non avere alcun
+	// lock lato frontend.
+
+	let rotazioneAttiva = $state(false); // true dopo la prima chiamata: mostra la vista di stato
+	let rotazioneCaricamento = $state(false);
+	let rotazioneErrore = $state<string | null>(null);
+
+	let elementiPendenti = $state<VaultItem[]>([]);
+	let elementiPendentiVersioneNuova = $state(0);
+	// Totale iniziale degli elementi da migrare in QUESTO rinnovo, per mostrare un
+	// progresso "3 di 7" invece del solo conteggio decrescente di ciò che resta.
+	let elementiPendentiTotaleIniziale = $state(0);
+	let migrazioneInCorsoId = $state<string | null>(null);
+	let migrazioneErrore = $state<Record<string, string>>({});
+	let migrazioneTuttoInCorso = $state(false);
+
+	async function avviaORiprendiRinnovo() {
+		rotazioneCaricamento = true;
+		rotazioneErrore = null;
+		try {
+			const risposta = await startOrContinueRotation();
+			rotazioneAttiva = true;
+
+			if (risposta.status === 'started') {
+				// Siamo noi ad aver appena fatto avanzare la versione: vedi il commento
+				// sopra la sezione — tocca a noi generare e distribuire a noi stessi la
+				// nuova chiave.
+				const nuovaChiave = generateKey();
+				await putMemberKey(
+					session.user!.user_id,
+					await wrapVaultKey(nuovaChiave, vaultKeys.identityPublicKey!)
+				);
+				vaultKeys.companyVaultKey = nuovaChiave;
+				keyVersion = risposta.keyVersion;
+			} else if (keyVersion !== risposta.keyVersion) {
+				// Una rotazione già in corso, avviata da altri: proviamo a recuperare la
+				// nostra copia nel caso qualcuno ci abbia già abilitati nel frattempo.
+				const mia = await getCompanyKey(risposta.keyVersion);
+				if (mia) {
+					vaultKeys.companyVaultKey = await unwrapVaultKey(mia.wrappedKey, vaultKeys.identityPrivateKey!);
+					keyVersion = risposta.keyVersion;
+				}
+			}
+
+			elementiPendentiTotaleIniziale = 0; // ricalcolato al primo caricamento sotto
+			await Promise.all([caricaMembri(), caricaElementiPendenti()]);
+		} catch (err) {
+			console.error('avviaORiprendiRinnovo: fallita', err);
+			rotazioneErrore = 'Non è stato possibile avviare o riprendere il rinnovo della chiave.';
+		} finally {
+			rotazioneCaricamento = false;
+		}
+	}
+
+	async function caricaElementiPendenti() {
+		try {
+			const r = await listPendingRotationItems();
+			elementiPendentiVersioneNuova = r.keyVersion;
+			elementiPendenti = r.items;
+			if (elementiPendentiTotaleIniziale === 0 && r.items.length > 0) {
+				elementiPendentiTotaleIniziale = r.items.length;
+			}
+		} catch (err) {
+			console.error('caricaElementiPendenti: fallita', err);
+			rotazioneErrore = 'Non è stato possibile caricare gli elementi ancora da aggiornare.';
+		}
+	}
+
+	/**
+	 * Migra un singolo elemento dalla vecchia versione della chiave alla nuova. Richiede di
+	 * possedere ENTRAMBE le versioni: quella vecchia (per decifrare — garantita se eravamo
+	 * membri abilitati prima del rinnovo) e quella nuova (per ricifrare — garantita solo se
+	 * `keyVersion` è già stata aggiornata, vedi avviaORiprendiRinnovo).
+	 */
+	async function migraElemento(item: VaultItem) {
+		migrazioneErrore = { ...migrazioneErrore, [item.id]: '' };
+		if (keyVersion !== elementiPendentiVersioneNuova) {
+			migrazioneErrore = {
+				...migrazioneErrore,
+				[item.id]:
+					'Non hai ancora la chiave più recente: lascia che se ne occupi un altro collega, o riprova dopo essere stato abilitato.'
+			};
+			return;
+		}
+		migrazioneInCorsoId = item.id;
+		try {
+			const vecchia = await getCompanyKey(item.keyVersion);
+			if (!vecchia) {
+				migrazioneErrore = {
+					...migrazioneErrore,
+					[item.id]:
+						'Non hai una copia della chiave precedente per questo elemento: lascia che se ne occupi un altro collega che era già abilitato prima del rinnovo.'
+				};
+				return;
+			}
+			const chiaveVecchia = await unwrapVaultKey(vecchia.wrappedKey, vaultKeys.identityPrivateKey!);
+			const pt = await decryptItem(item.ciphertext, chiaveVecchia, {
+				vaultId: item.vaultId,
+				itemId: item.id,
+				keyVersion: item.keyVersion
+			});
+			const nuovoCiphertext = await encryptItem(pt, vaultKeys.companyVaultKey!, {
+				vaultId: item.vaultId,
+				itemId: item.id,
+				keyVersion
+			});
+			await migrateRotationItem(item.id, keyVersion, nuovoCiphertext);
+			await caricaElementiPendenti();
+		} catch (err) {
+			console.error('migraElemento: fallita', err);
+			migrazioneErrore = { ...migrazioneErrore, [item.id]: 'Non è stato possibile aggiornare questo elemento.' };
+		} finally {
+			migrazioneInCorsoId = null;
+		}
+	}
+
+	async function migraTutti() {
+		migrazioneTuttoInCorso = true;
+		try {
+			// Uno alla volta, non in parallelo: ogni migrazione è già atomica sul server, ma
+			// farle in sequenza mantiene il progresso testuale ("3 di 7") leggibile e
+			// coerente con `elementiPendenti`, che si aggiorna a ogni passo.
+			for (const item of [...elementiPendenti]) {
+				if (keyVersion !== elementiPendentiVersioneNuova) break;
+				await migraElemento(item);
+			}
+		} finally {
+			migrazioneTuttoInCorso = false;
+		}
+	}
+
+	const membriInAttesa = $derived(membri.filter((m) => !m.hasKey));
+	const elementiMigrati = $derived(Math.max(0, elementiPendentiTotaleIniziale - elementiPendenti.length));
+</script>
+
+<div class="mx-auto flex max-w-2xl flex-col gap-4 p-4">
+	{#if inizializzazione}
+		<div class="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground">
+			<LoaderCircleIcon class="size-4 animate-spin" />
+			Verifica del tuo accesso in corso…
+		</div>
+	{:else if erroreInizializzazione}
+		<Alert variant="destructive">
+			<AlertTitle>Non è stato possibile aprire il vault aziendale</AlertTitle>
+			<AlertDescription>{erroreInizializzazione}</AlertDescription>
+		</Alert>
+	{:else if vaultKeys.companyVaultKey === null}
+		{#if vaultDaAttivare}
+			<Card.Root>
+				<Card.Header>
+					<Card.Title>Attiva il vault aziendale</Card.Title>
+					<Card.Description>
+						Nessun collega ha ancora attivato il vault aziendale. Puoi farlo tu ora:
+						diventerai il primo membro abilitato, e potrai poi abilitare i tuoi colleghi
+						dalla sezione "Membri" qui sotto.
+					</Card.Description>
+				</Card.Header>
+				<Card.Footer>
+					<Button onclick={attivaVault} disabled={attivazioneInCorso}>
+						{#if attivazioneInCorso}
+							<LoaderCircleIcon class="animate-spin" />
+						{/if}
+						Attiva il vault aziendale
+					</Button>
+				</Card.Footer>
+			</Card.Root>
+		{:else}
+			<Card.Root>
+				<Card.Header>
+					<Card.Title>In attesa di accesso</Card.Title>
+					<Card.Description>
+						Il tuo accesso al vault aziendale è stato approvato, ma nessun collega ha
+						ancora completato la tua abilitazione. Chiedi a un collega con accesso di
+						aprire questa pagina: vedrà il tuo nome tra i membri in attesa, nella sezione
+						"Membri".
+					</Card.Description>
+				</Card.Header>
+			</Card.Root>
+		{/if}
+	{:else}
+		<Tabs.Root value="elementi">
+			<Tabs.List>
+				<Tabs.Trigger value="elementi">Elementi</Tabs.Trigger>
+				<Tabs.Trigger value="membri">Membri</Tabs.Trigger>
+				<Tabs.Trigger value="rinnovo">Rinnovo della chiave</Tabs.Trigger>
+			</Tabs.List>
+
+			<Tabs.Content value="elementi">
+				<Card.Root>
+					<Card.Header>
+						<Card.Title>Elementi del vault aziendale</Card.Title>
+						<Card.Description>
+							Visibili a tutti i colleghi abilitati nel vault aziendale.
+						</Card.Description>
+						<Card.Action>
+							<Button size="sm" onclick={openCreate}>
+								<PlusIcon />
+								Nuovo elemento
+							</Button>
+						</Card.Action>
+					</Card.Header>
+					<Card.Content>
+						{#if loadError}
+							<Alert variant="destructive"><AlertDescription>{loadError}</AlertDescription></Alert>
+						{:else if loading}
+							<div class="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground">
+								<LoaderCircleIcon class="size-4 animate-spin" />
+								Caricamento in corso…
+							</div>
+						{:else if entries.length === 0}
+							<p class="text-muted-foreground py-8 text-center text-sm">
+								Non c'è ancora nulla di condiviso. Usa "Nuovo elemento" per iniziare.
+							</p>
+						{:else}
+							<ul class="flex flex-col divide-y divide-border">
+								{#each entries as entry (entry.item.id)}
+									<li class="flex items-center gap-3 py-3">
+										{#if entry.type === 'file'}
+											<FileIcon class="text-muted-foreground size-4 shrink-0" />
+										{:else}
+											<FileTextIcon class="text-muted-foreground size-4 shrink-0" />
+										{/if}
+										<button
+											type="button"
+											class="min-w-0 flex-1 truncate text-left text-sm hover:underline disabled:no-underline disabled:cursor-default"
+											disabled={entry.broken}
+											onclick={() => openView(entry)}
+										>
+											{entry.title}
+										</button>
+										<div class="flex shrink-0 gap-1">
+											<Button
+												variant="ghost"
+												size="icon-sm"
+												disabled={entry.broken}
+												onclick={() => openEdit(entry)}
+											>
+												<PencilIcon />
+												<span class="sr-only">Modifica</span>
+											</Button>
+											<Button variant="ghost" size="icon-sm" onclick={() => askDelete(entry)}>
+												<TrashIcon />
+												<span class="sr-only">Elimina</span>
+											</Button>
+										</div>
+									</li>
+								{/each}
+							</ul>
+						{/if}
+					</Card.Content>
+				</Card.Root>
+			</Tabs.Content>
+
+			<Tabs.Content value="membri">
+				<Card.Root>
+					<Card.Header>
+						<Card.Title>Membri</Card.Title>
+						<Card.Description>
+							I membri aziendali e il loro stato di accesso crittografico al vault.
+						</Card.Description>
+					</Card.Header>
+					<Card.Content>
+						{#if membriErrore}
+							<Alert variant="destructive"><AlertDescription>{membriErrore}</AlertDescription></Alert>
+						{:else if membriCaricamento}
+							<div class="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground">
+								<LoaderCircleIcon class="size-4 animate-spin" />
+								Caricamento…
+							</div>
+						{:else}
+							<ul class="flex flex-col divide-y divide-border">
+								{#each membri as membro (membro.userId)}
+									<li class="flex items-center justify-between gap-2 py-3">
+										<div class="flex items-center gap-2">
+											<span class="text-sm">
+												{membro.userId === session.user?.user_id ? 'Tu' : membro.userId}
+											</span>
+											{#if membro.hasKey}
+												<Badge variant="secondary">Pronto</Badge>
+											{:else}
+												<Badge variant="outline">In attesa di accesso</Badge>
+											{/if}
+										</div>
+										{#if !membro.hasKey}
+											<div class="flex flex-col items-end gap-1">
+												<Button
+													size="sm"
+													variant="outline"
+													disabled={abilitazioneInCorsoId === membro.userId}
+													onclick={() => abilitaMembro(membro.userId)}
+												>
+													{#if abilitazioneInCorsoId === membro.userId}
+														<LoaderCircleIcon class="animate-spin" />
+													{/if}
+													Abilita questo membro
+												</Button>
+												{#if abilitazioneErrore[membro.userId]}
+													<p class="text-destructive text-xs">{abilitazioneErrore[membro.userId]}</p>
+												{/if}
+											</div>
+										{/if}
+									</li>
+								{/each}
+							</ul>
+						{/if}
+					</Card.Content>
+				</Card.Root>
+			</Tabs.Content>
+
+			<Tabs.Content value="rinnovo">
+				<div class="flex flex-col gap-4">
+					<Card.Root>
+						<Card.Header>
+							<Card.Title>Rinnovo della chiave del vault aziendale</Card.Title>
+							<Card.Description>
+								Usalo dopo aver rimosso un collega dal gruppo aziendale, per impedirgli di
+								leggere i contenuti aggiunti in futuro. Lo stesso pulsante serve anche per
+								riprendere un rinnovo già avviato da un collega: può essere completato da
+								chiunque abbia accesso, in qualunque momento, senza bisogno di coordinarsi.
+							</Card.Description>
+						</Card.Header>
+						<Card.Footer>
+							<Button onclick={avviaORiprendiRinnovo} disabled={rotazioneCaricamento}>
+								{#if rotazioneCaricamento}
+									<LoaderCircleIcon class="animate-spin" />
+								{/if}
+								{rotazioneAttiva ? 'Aggiorna lo stato del rinnovo' : 'Rinnova la chiave del vault aziendale'}
+							</Button>
+						</Card.Footer>
+					</Card.Root>
+
+					{#if rotazioneErrore}
+						<Alert variant="destructive"><AlertDescription>{rotazioneErrore}</AlertDescription></Alert>
+					{/if}
+
+					{#if rotazioneAttiva}
+						{#if keyVersion !== elementiPendentiVersioneNuova}
+							<Alert>
+								<AlertTitle>In attesa di accesso alla chiave rinnovata</AlertTitle>
+								<AlertDescription>
+									Un collega ha avviato il rinnovo, ma nessuno ti ha ancora abilitato alla
+									nuova chiave. Chiedi a un collega già abilitato di aprire questa pagina e
+									abilitarti dalla sezione "Membri" qui sopra, poi torna qui e aggiorna lo
+									stato.
+								</AlertDescription>
+							</Alert>
+						{/if}
+
+						<Card.Root>
+							<Card.Header>
+								<Card.Title>Membri da ri-abilitare</Card.Title>
+								<Card.Description>
+									Chi non ha ancora accesso alla chiave rinnovata. Puoi abilitarli da qui o
+									dalla sezione "Membri".
+								</Card.Description>
+							</Card.Header>
+							<Card.Content>
+								{#if membriInAttesa.length === 0}
+									<p class="text-muted-foreground text-sm">
+										Tutti i membri hanno già accesso alla chiave attuale.
+									</p>
+								{:else}
+									<ul class="flex flex-col divide-y divide-border">
+										{#each membriInAttesa as membro (membro.userId)}
+											<li class="flex items-center justify-between gap-2 py-2">
+												<span class="text-sm">
+													{membro.userId === session.user?.user_id ? 'Tu' : membro.userId}
+												</span>
+												<div class="flex flex-col items-end gap-1">
+													<Button
+														size="sm"
+														variant="outline"
+														disabled={abilitazioneInCorsoId === membro.userId}
+														onclick={() => abilitaMembro(membro.userId)}
+													>
+														{#if abilitazioneInCorsoId === membro.userId}
+															<LoaderCircleIcon class="animate-spin" />
+														{/if}
+														Abilita questo membro
+													</Button>
+													{#if abilitazioneErrore[membro.userId]}
+														<p class="text-destructive text-xs">{abilitazioneErrore[membro.userId]}</p>
+													{/if}
+												</div>
+											</li>
+										{/each}
+									</ul>
+								{/if}
+							</Card.Content>
+						</Card.Root>
+
+						<Card.Root>
+							<Card.Header>
+								<Card.Title>Elementi da aggiornare</Card.Title>
+								<Card.Description>
+									{#if elementiPendentiTotaleIniziale > 0}
+										{elementiMigrati} di {elementiPendentiTotaleIniziale} elementi aggiornati.
+									{:else}
+										Nessun elemento da aggiornare al momento.
+									{/if}
+								</Card.Description>
+							</Card.Header>
+							{#if elementiPendenti.length > 0}
+								<Card.Content class="flex flex-col gap-2">
+									<Button
+										size="sm"
+										disabled={migrazioneTuttoInCorso || keyVersion !== elementiPendentiVersioneNuova}
+										onclick={migraTutti}
+									>
+										{#if migrazioneTuttoInCorso}
+											<LoaderCircleIcon class="animate-spin" />
+										{/if}
+										Aggiorna tutti gli elementi
+									</Button>
+									<ul class="flex flex-col divide-y divide-border">
+										{#each elementiPendenti as item (item.id)}
+											<li class="flex items-center justify-between gap-2 py-2">
+												<span class="text-muted-foreground text-xs">
+													Elemento creato il {new Date(item.createdAt).toLocaleString('it-IT')}
+												</span>
+												<div class="flex flex-col items-end gap-1">
+													<Button
+														size="sm"
+														variant="outline"
+														disabled={migrazioneInCorsoId === item.id}
+														onclick={() => migraElemento(item)}
+													>
+														{#if migrazioneInCorsoId === item.id}
+															<LoaderCircleIcon class="animate-spin" />
+														{/if}
+														Aggiorna ora
+													</Button>
+													{#if migrazioneErrore[item.id]}
+														<p class="text-destructive text-xs">{migrazioneErrore[item.id]}</p>
+													{/if}
+												</div>
+											</li>
+										{/each}
+									</ul>
+								</Card.Content>
+							{/if}
+						</Card.Root>
+					{/if}
+				</div>
+			</Tabs.Content>
+		</Tabs.Root>
+	{/if}
+</div>
+
+<ItemForm
+	bind:open={formOpen}
+	mode={formMode}
+	initial={formInitial}
+	busy={formBusy}
+	errorMessage={formError}
+	onSubmit={submitForm}
+	onCancel={() => (formOpen = false)}
+/>
+
+<ConfirmDialog
+	bind:open={deleteOpen}
+	title="Eliminare questo elemento?"
+	description="L'operazione non può essere annullata."
+	busy={deleteBusy}
+	onConfirm={confirmDelete}
+	onCancel={() => (deleteOpen = false)}
+/>
+
+<Dialog.Root
+	bind:open={viewOpen}
+	onOpenChange={(o) => {
+		if (!o) closeView();
+	}}
+>
+	<Dialog.Content>
+		<Dialog.Header>
+			<Dialog.Title>{viewTitle}</Dialog.Title>
+		</Dialog.Header>
+		{#if viewError}
+			<Alert variant="destructive"><AlertDescription>{viewError}</AlertDescription></Alert>
+		{:else if viewContent === null}
+			<div class="flex items-center justify-center gap-2 py-6 text-sm text-muted-foreground">
+				<LoaderCircleIcon class="size-4 animate-spin" />
+				Decifratura in corso…
+			</div>
+		{:else if viewContent.t === 'text'}
+			<pre class="bg-muted max-h-96 overflow-auto rounded-md p-3 text-sm whitespace-pre-wrap">{viewContent.d}</pre>
+		{:else if viewFileUrl}
+			<p class="text-sm">
+				<a href={viewFileUrl} download={viewContent.n} class="text-primary underline underline-offset-4">
+					Scarica {viewContent.n}
+				</a>
+			</p>
+		{/if}
+		<Dialog.Footer>
+			<Button variant="outline" onclick={closeView}>Chiudi</Button>
+		</Dialog.Footer>
+	</Dialog.Content>
+</Dialog.Root>

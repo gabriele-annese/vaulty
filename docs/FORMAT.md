@@ -18,7 +18,7 @@ se un'implementazione non supera i test vector in fondo, è sbagliata.
 | Chiave | 32 byte da CSPRNG (`crypto.getRandomValues` / `crypto/rand`) |
 | Nonce | 12 byte da CSPRNG, **nuovo per ogni cifratura** |
 | Tag di autenticazione | 16 byte, accodato al ciphertext (comportamento standard di Web Crypto e Go) |
-| Dati associati (AAD) | stringa ASCII `sigillo/v1` |
+| Dati associati (AAD) | stringa ASCII `vaulty/v1` |
 | Codifica | base64url **senza padding** (RFC 4648 §5) |
 
 Una chiave viene usata per **un solo segreto**. Il nonce non va mai riusato con la stessa chiave.
@@ -98,26 +98,26 @@ Valori **fissi solo per i test**. In produzione chiave e nonce sono sempre casua
 chiave (hex):   000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
 chiave (b64url): AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8
 nonce (hex):    000102030405060708090a0b
-AAD:            sigillo/v1
+AAD:            vaulty/v1
 ```
 
 **Vettore 1**
 
 ```
 plaintext: {"t":"text","d":"ciao"}
-payload:   v1.AAECAwQFBgcICQoLPCCiOf_Htn71NbWnk41aV6G17lWfWSL-Mj7v3eui4ltn7BHH2Hdo
+payload:   v1.AAECAwQFBgcICQoLPCCiOf_Htn71NbWnk41aV6G17lWfWSL-749AtRfqvA4u-PTSHHyh
 ```
 
 **Vettore 2**
 
 ```
 plaintext: {"t":"text","d":"password: S3gr3t0!"}
-payload:   v1.AAECAwQFBgcICQoLPCCiOf_Htn71NbWnk41aV6Gm5keDDDAOXF3F1i4OcoF1II_e0vEzgdha40INk5-2qK8bfEU
+payload:   v1.AAECAwQFBgcICQoLPCCiOf_Htn71NbWnk41aV6Gm5keDDDAOXF3F1i4OcoF1II_e0saw2oymYcrbITfDbPAx6R8
 ```
 
 **Casi negativi (la decifratura DEVE fallire)**
 
-- Vettore 1 con AAD `sigillo/v2` → errore di autenticazione.
+- Vettore 1 con AAD `vaulty/v2` → errore di autenticazione.
 - Vettore 1 con un solo carattere del payload modificato → errore di autenticazione.
 - Payload con prefisso diverso da `v1.` → errore "versione non supportata".
 - Payload più corto di 12 + 16 byte dopo la decodifica → errore "payload non valido".

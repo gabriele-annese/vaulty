@@ -22,7 +22,7 @@ import (
 // bisogno di combaciare con niente di reale perché nei test non impostiamo
 // mai l'header Origin salvo quando è esplicitamente quello che vogliamo
 // verificare.
-const testPublicBaseURL = "https://sigillo.example"
+const testPublicBaseURL = "https://vaulty.example"
 
 // fakeSessionStore è un auth.SessionStore in-memory minimale, usato SOLO per
 // poter costruire un Server valido nei test di questo package senza
@@ -108,7 +108,7 @@ func newTestServer() *Server {
 
 // newAuthedSession crea, su srv.opts.Sessions, una sessione valida pronta per
 // autenticare una create: ritorna il cookie sid da mandare e il token CSRF
-// da mettere nell'header X-Sigillo-CSRF. Centralizzare questo in un helper
+// da mettere nell'header X-Vaulty-CSRF. Centralizzare questo in un helper
 // evita che ogni test "happy path" di create debba ripetere la meccanica di
 // auth.SessionStore.Create solo per arrivare al punto che vuole davvero
 // verificare.
@@ -142,7 +142,7 @@ func doCreate(t *testing.T, srv *Server, body, contentType, sid, csrfToken strin
 		req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: sid})
 	}
 	if csrfToken != "" {
-		req.Header.Set("X-Sigillo-CSRF", csrfToken)
+		req.Header.Set("X-Vaulty-CSRF", csrfToken)
 	}
 	rec := httptest.NewRecorder()
 	srv.Routes().ServeHTTP(rec, req)
@@ -325,7 +325,7 @@ func TestCreateWithoutSessionIsUnauthorized(t *testing.T) {
 
 // TestCreateWithSessionButNoCSRFHeaderIsForbidden verifica il secondo strato
 // di difesa CSRF (RequireCSRF, indipendente da SameSite=Lax): una sessione
-// valida da sola non basta, senza l'header X-Sigillo-CSRF la richiesta deve
+// valida da sola non basta, senza l'header X-Vaulty-CSRF la richiesta deve
 // essere rifiutata con 403 (non 401: il client QUI è autenticato, solo non
 // autorizzato per questa specifica richiesta non verificabile come
 // same-origin).
@@ -417,7 +417,7 @@ func TestCreateMiddlewareOrderSessionRunsBeforeCSRF(t *testing.T) {
 
 // TestRevealWorksWithoutAnySession è il test più importante di questo task
 // (D10): il destinatario di un link temporaneo non è necessariamente un
-// utente Sigillo autenticato (THREAT_MODEL.md: "chiunque abbia il link
+// utente Vaulty autenticato (THREAT_MODEL.md: "chiunque abbia il link
 // completo"), quindi reveal deve continuare a funzionare SENZA cookie di
 // sessione e SENZA header CSRF, esattamente come in Fase 1 — è il test che
 // si rompe più facilmente per errore mentre si aggiunge auth a create, se
@@ -438,7 +438,7 @@ func TestRevealWorksWithoutAnySession(t *testing.T) {
 
 	// doReveal non manda NESSUN cookie né header CSRF: deve comunque
 	// rispondere 200, il destinatario del link non ha (e non deve avere
-	// bisogno di) una sessione Sigillo.
+	// bisogno di) una sessione Vaulty.
 	rec = doReveal(t, srv, id)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("reveal senza alcuna sessione: status = %d, voluto 200 (D10: reveal resta senza autenticazione), body = %s", rec.Code, rec.Body.String())

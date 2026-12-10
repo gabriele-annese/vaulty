@@ -19,10 +19,12 @@ func (s *Server) Routes() http.Handler {
 	// Identità crittografica dell'utente.
 	mux.HandleFunc("PUT /api/me/identity", s.putIdentity)
 	mux.HandleFunc("GET /api/me/identity", s.getIdentity)
+	mux.HandleFunc("PUT /api/me/identity/passphrase", s.putIdentityPassphrase)
 
 	// Vault personale.
 	mux.HandleFunc("GET /api/vault/personal", s.getPersonalVault)
 	mux.HandleFunc("PUT /api/vault/personal/key", s.putPersonalKey)
+	mux.HandleFunc("GET /api/vault/personal/key", s.getPersonalKey)
 	mux.HandleFunc("GET /api/vault/personal/items", s.listPersonalItems)
 	mux.HandleFunc("POST /api/vault/personal/items", s.createPersonalItem)
 	mux.HandleFunc("GET /api/vault/personal/items/{id}", s.getPersonalItem)
@@ -31,8 +33,10 @@ func (s *Server) Routes() http.Handler {
 
 	// Vault aziendale: stato, membership, elementi.
 	mux.HandleFunc("GET /api/vault/company", s.getCompanyVault)
+	mux.HandleFunc("GET /api/vault/company/key", s.getCompanyKey)
 	mux.HandleFunc("GET /api/vault/company/members", s.listCompanyMembers)
 	mux.HandleFunc("POST /api/vault/company/members/{userID}/key", s.putMemberKey)
+	mux.HandleFunc("GET /api/vault/company/members/{userID}/public-key", s.getMemberPublicKey)
 	mux.HandleFunc("GET /api/vault/company/items", s.listCompanyItems)
 	mux.HandleFunc("POST /api/vault/company/items", s.createCompanyItem)
 	mux.HandleFunc("GET /api/vault/company/items/{id}", s.getCompanyItem)

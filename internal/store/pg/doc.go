@@ -1,5 +1,5 @@
 // Package pg implementa, sopra PostgreSQL, i repository richiesti dagli altri
-// package applicativi di Sigillo (auth.UserRepo e tutte le interfacce *Repo
+// package applicativi di Vaulty (auth.UserRepo e tutte le interfacce *Repo
 // di internal/vault). Questo package NON espone nessuna route HTTP: è solo
 // persistenza. Chi lo usa (cmd/server, al momento dell'assemblaggio finale)
 // costruisce un *pgxpool.Pool con NewPool, applica le migrazioni con Migrate,

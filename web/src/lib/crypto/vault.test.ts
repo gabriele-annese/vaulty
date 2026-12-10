@@ -64,11 +64,11 @@ const ITEM_CTX: ItemContext = { vaultId: VAULT_ID, itemId: ITEM_ID, keyVersion: 
 // (procedura identica a quella con cui crypto.test.ts ha congelato i vettori di FORMAT.md):
 // non sono stati scritti a mano.
 const PK1_VECTOR =
-	'pk1.AQABAAADASAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5OjuNRwC7uvkvDcdTNSIrlIwF7oZfca69tNrtXwCU7o7U4Gs0r9Nvr_mOTCKNbLsjvgo';
+	'pk1.AQABAAADASAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5OjuNRwC7uvkvDcdTNSIrlIwF7oZfca69tNrtXwCU7o7U4BGQtj_zGaQHBbe0j2-V7v4';
 const VK1_VECTOR =
-	'vk1.Z13VdO13iTELPS52gfN5C0ZsdzsVIf7PNld5WDcepS-goaKjpKWmp6ipqqs8EOuY8p3fnTq2xTs5M9aIULdJc7nTKKf9-esQsXh2ZoZEi7bhxnzATr9jeJ8irC8';
+	'vk1.Z13VdO13iTELPS52gfN5C0ZsdzsVIf7PNld5WDcepS-goaKjpKWmp6ipqqsuQnsG3Tt8FvrVNdIoGxqr2OW12p8JNroovUyHnkwC04GYQHMYkKoEXaONSyY0oig';
 const VI1_VECTOR =
-	'vi1.4OHi4-Tl5ufo6err1VfqEXKIUwMwdjCg4JptXDCXx-XB1lA8crednRFm_mIf_txGMrrUROvrqTye';
+	'vi1.4OHi4-Tl5ufo6err1VfqEXKIUwMwdjCg4JptXDCXx-XB1lA8crednREM7ok3_sBh2paUlB0EUTWt';
 
 describe('test vector (VAULT_FORMAT.md)', () => {
 	it('cifra la chiave privata (pk1) come da specifica', async () => {

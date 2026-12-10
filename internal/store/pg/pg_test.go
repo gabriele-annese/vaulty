@@ -17,6 +17,7 @@ package pg_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"testing"
@@ -170,6 +171,21 @@ func TestIntegration(t *testing.T) {
 		t.Fatalf("GetPublicKey u1: err=%v pk=%q", err, pk)
 	}
 
+	// UpdatePrivateKey: cambio passphrase, sostituisce SOLO la privata.
+	if err := userKeys.UpdatePrivateKey(ctx, u1.ID, "pk1.enc-priv-u1-nuova"); err != nil {
+		t.Fatalf("UpdatePrivateKey u1: %v", err)
+	}
+	pub2, priv2, err := userKeys.GetIdentity(ctx, u1.ID)
+	if err != nil || pub2 != "pk1.pub-u1" || priv2 != "pk1.enc-priv-u1-nuova" {
+		t.Fatalf("GetIdentity dopo UpdatePrivateKey: err=%v pub=%q priv=%q (pub deve restare invariata)", err, pub2, priv2)
+	}
+	if err := userKeys.UpdatePrivateKey(ctx, u2.ID, "pk1.x"); err != store.ErrNotFound {
+		t.Fatalf("UpdatePrivateKey su utente senza identità: atteso store.ErrNotFound, ottenuto %v", err)
+	}
+	if err := userKeys.UpdatePrivateKey(ctx, "00000000-0000-0000-0000-000000000000", "pk1.x"); err != store.ErrNotFound {
+		t.Fatalf("UpdatePrivateKey su utente inesistente: atteso store.ErrNotFound, ottenuto %v", err)
+	}
+
 	// --- vault.VaultRepo ---
 	if _, err := vaults.GetPersonal(ctx, u1.ID); err != store.ErrNotFound {
 		t.Fatalf("GetPersonal prima della creazione: atteso store.ErrNotFound, ottenuto %v", err)
@@ -291,6 +307,24 @@ func TestIntegration(t *testing.T) {
 	if v, err := keys.CurrentVersion(ctx, personal.ID); err != nil || v != v1 {
 		t.Fatalf("CurrentVersion durante la rotazione: err=%v v=%d (atteso %d)", err, v, v1)
 	}
+	// RotatingVersion, al contrario, deve riportare la NUOVA versione:
+	// è la fonte di verità su cui internal/vault/rotation.go si basa per
+	// decidere se una rotazione è in corso (vedi il bug corretto nel
+	// commento di startOrContinueRotation).
+	if v, err := keys.RotatingVersion(ctx, personal.ID); err != nil || v != v2 {
+		t.Fatalf("RotatingVersion durante la rotazione: err=%v v=%d (atteso %d)", err, v, v2)
+	}
+	// Un secondo StartRotation mentre v2 è ancora 'rotating' deve fallire
+	// con store.ErrExists, mai creare silenziosamente una TERZA versione:
+	// è l'indice unico parziale (vedi la migrazione) che rende impossibile
+	// la corsa a livello di database — regressione diretta di un bug
+	// confermato con un test di concorrenza reale (D22, .plan/DECISIONS.md)
+	// in cui due chiamate concorrenti, entrambe convinte che nessuna
+	// rotazione fosse in corso, producevano due versioni 'rotating'
+	// simultanee per lo stesso vault.
+	if _, err := keys.StartRotation(ctx, personal.ID, u1.ID); !errors.Is(err, store.ErrExists) {
+		t.Fatalf("StartRotation con una rotazione già in corso: err=%v (atteso store.ErrExists)", err)
+	}
 	pending, err := items.ListByKeyVersion(ctx, personal.ID, v1)
 	if err != nil || len(pending) != 2 {
 		t.Fatalf("ListByKeyVersion (prima della migrazione): err=%v pending=%v", err, pending)
@@ -316,6 +350,9 @@ func TestIntegration(t *testing.T) {
 	}
 	if v, err := keys.CurrentVersion(ctx, personal.ID); err != nil || v != v2 {
 		t.Fatalf("CurrentVersion dopo la rotazione v2: err=%v v=%d (atteso %d)", err, v, v2)
+	}
+	if v, err := keys.RotatingVersion(ctx, personal.ID); err != nil || v != 0 {
+		t.Fatalf("RotatingVersion dopo il completamento: err=%v v=%d (atteso 0)", err, v)
 	}
 
 	if err := items.Update(ctx, personal.ID, "00000000-0000-0000-0000-000000000000", v2, "x"); err != store.ErrNotFound {
@@ -348,12 +385,19 @@ func TestIntegration(t *testing.T) {
 	}
 
 	// --- StartRotation sotto concorrenza reale ---
-	// Verifica la garanzia descritta nel commento di StartRotation in
-	// keys.go: più chiamate concorrenti sullo stesso vault non devono mai
-	// assegnare la stessa versione due volte. Usiamo il vault personale di
-	// u2 (non ancora toccato) per partire da una tabella vuota per questo
-	// vaultID: è esattamente il caso "FOR UPDATE su un insieme vuoto non
-	// blocca nulla" che il retry su violazione UNIQUE deve gestire.
+	// Verifica DUE garanzie insieme, entrambe imposte a livello di database
+	// (vedi i due indici unici in keys.go/nella migrazione), su più
+	// chiamate concorrenti sullo stesso vault partendo da una tabella VUOTA
+	// per questo vaultID (il caso "FOR UPDATE su un insieme vuoto non
+	// blocca nulla" che il retry su violazione della chiave primaria deve
+	// gestire): (1) la stessa versione non viene MAI assegnata due volte;
+	// (2) al più UNA chiamata vince ESATTAMENTE (ottiene la versione 1), e
+	// TUTTE le altre devono fallire con store.ErrExists — non assegnarsi
+	// silenziosamente versioni successive (2, 3, …), comportamento che
+	// invece permetteva il bug corretto in D22 (due chiamate concorrenti,
+	// entrambe convinte che nessuna rotazione fosse in corso, producevano
+	// due versioni 'rotating' simultanee per lo stesso vault). Usiamo il
+	// vault personale di u2 (non ancora toccato) per partire da zero.
 	personal2, err := vaults.CreatePersonal(ctx, u2.ID)
 	if err != nil {
 		t.Fatalf("CreatePersonal u2: %v", err)
@@ -373,20 +417,28 @@ func TestIntegration(t *testing.T) {
 			}{v, err}
 		}()
 	}
+	var wins int
 	seen := make(map[int]bool, concurrency)
 	for i := 0; i < concurrency; i++ {
 		r := <-results
-		if r.err != nil {
-			t.Fatalf("StartRotation concorrente: %v", r.err)
+		switch {
+		case errors.Is(r.err, store.ErrExists):
+			// Atteso per chi perde la corsa: una rotazione (quella del
+			// vincitore) è già in corso.
+		case r.err != nil:
+			t.Fatalf("StartRotation concorrente: errore inatteso %v", r.err)
+		default:
+			wins++
+			if seen[r.v] {
+				t.Fatalf("StartRotation concorrente: versione %d assegnata più di una volta", r.v)
+			}
+			seen[r.v] = true
 		}
-		if seen[r.v] {
-			t.Fatalf("StartRotation concorrente: versione %d assegnata più di una volta", r.v)
-		}
-		seen[r.v] = true
 	}
-	for v := 1; v <= concurrency; v++ {
-		if !seen[v] {
-			t.Fatalf("StartRotation concorrente: versione %d non è mai stata assegnata (viste: %v)", v, seen)
-		}
+	if wins != 1 {
+		t.Fatalf("StartRotation concorrente: attesa ESATTAMENTE 1 chiamata vincente su %d, ottenute %d (versioni viste: %v)", concurrency, wins, seen)
+	}
+	if !seen[1] {
+		t.Fatalf("StartRotation concorrente: la chiamata vincente doveva ottenere la versione 1 (prima in assoluto per questo vault), viste: %v", seen)
 	}
 }

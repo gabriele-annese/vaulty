@@ -193,7 +193,7 @@ func TestRequireCompanyMemberAllowsMember(t *testing.T) {
 
 // --- RequireCSRF ---
 
-const testAllowedOrigin = "https://sigillo.example"
+const testAllowedOrigin = "https://vaulty.example"
 
 func sessionWithCSRF(token string) Session {
 	return Session{UserID: "u1", CSRFToken: token}

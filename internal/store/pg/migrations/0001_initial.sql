@@ -1,4 +1,4 @@
--- 0001_initial.sql — schema iniziale di Sigillo Fase 2 (auth BFF + vault).
+-- 0001_initial.sql — schema iniziale di Vaulty Fase 2 (auth BFF + vault).
 --
 -- Formato goose: i due marcatori sotto (ognuno da solo sulla propria riga,
 -- più avanti in questo file) delimitano le due metà del file: la prima
@@ -103,6 +103,25 @@ CREATE TABLE vault_key_versions (
     retired_at    timestamptz,
     PRIMARY KEY (vault_id, version)
 );
+
+-- Al più UNA versione 'rotating' per vault, imposto a livello di database:
+-- senza questo indice parziale, due chiamate concorrenti a
+-- startOrContinueRotation (es. due membri che cliccano "rinnova" nello
+-- stesso istante, nessuna rotazione ancora in corso) possono entrambe
+-- leggere RotatingVersion()==0 PRIMA che l'altra scriva (classica finestra
+-- TOCTOU: leggere e poi agire non sono un'unica operazione atomica), e
+-- quindi chiamare entrambe StartRotation con successo — StartRotation da
+-- sola serializza solo "quale numero di versione" (tramite la chiave
+-- primaria), non "ne esiste già una in corso": produrrebbe due versioni
+-- 'rotating' simultanee per lo stesso vault, una delle quali resterebbe
+-- orfana per sempre (bug confermato con un test di concorrenza reale prima
+-- di questa correzione). Questo vincolo rende quella seconda INSERT
+-- impossibile: StartRotation la intercetta (violazione 23505 su QUESTO
+-- indice, distinta da quella sulla chiave primaria) e la segnala come
+-- "rotazione già in corso" invece di propagarla come errore generico.
+CREATE UNIQUE INDEX vault_key_versions_one_rotating_per_vault
+    ON vault_key_versions (vault_id)
+    WHERE status = 'rotating';
 
 -- vault_member_keys: la chiave di vault di una data versione, wrappata
 -- (cifrata con ECIES, formato vk1.… — vedi VAULT_FORMAT.md) per un membro

@@ -1,5 +1,5 @@
 // Package vault implementa le rotte HTTP del vault zero-knowledge di
-// Sigillo: identità crittografica dell'utente, vault personale, vault
+// Vaulty: identità crittografica dell'utente, vault personale, vault
 // aziendale (con membership e rotazione della chiave) ed elementi cifrati.
 //
 // Punto cardine dell'intero package, da non perdere mai di vista mentre si
@@ -42,7 +42,7 @@ const (
 	kindCompany  = "company"
 )
 
-// VaultRepo gestisce l'esistenza dei due vault "speciali" di Sigillo: quello
+// VaultRepo gestisce l'esistenza dei due vault "speciali" di Vaulty: quello
 // personale (uno per utente, creato al volo alla prima richiesta) e quello
 // aziendale (uno solo per l'intera istanza, condiviso dai membri del gruppo
 // aziendale). Non esiste un terzo tipo di vault in v1 (vedi
@@ -66,6 +66,18 @@ type UserKeyRepo interface {
 	SetIdentity(ctx context.Context, userID, publicKey, encryptedPrivateKey string) error
 	GetIdentity(ctx context.Context, userID string) (publicKey, encryptedPrivateKey string, err error) // store.ErrNotFound
 	GetPublicKey(ctx context.Context, userID string) (string, error)
+
+	// UpdatePrivateKey SOSTITUISCE il blob della chiave privata cifrata di
+	// un utente che ha GIÀ un'identità (store.ErrNotFound se non ne ha
+	// ancora una: va fatto l'onboarding con SetIdentity, non questo). A
+	// differenza di SetIdentity, qui non c'è alcun vincolo "una sola volta":
+	// questo metodo esiste apposta per cambiare la passphrase di sblocco
+	// (il client ricifra la STESSA chiave privata con una NUOVA passphrase
+	// e manda solo il nuovo blob). Non accetta mai una nuova public_key: la
+	// chiave pubblica deve restare fissa, perché tutti i vk1.… già
+	// wrappati per questo utente (vault personale e aziendale) sono legati
+	// a quella chiave pubblica — cambiarla li renderebbe tutti inutilizzabili.
+	UpdatePrivateKey(ctx context.Context, userID, newEncryptedPrivateKey string) error
 }
 
 // MembershipRepo gestisce l'appartenenza LOGICA a un vault (aziendale):
@@ -90,6 +102,29 @@ type MembershipRepo interface {
 // docs/VAULT_FORMAT.md per la semantica completa.
 type KeyRepo interface {
 	CurrentVersion(ctx context.Context, vaultID string) (int, error) // 0 = non ancora inizializzato
+
+	// RotatingVersion ritorna la versione con status='rotating' per questo
+	// vault se una rotazione (o la primissima inizializzazione) è
+	// attualmente in corso, 0 se nessuna. Invariante mantenuta da
+	// StartRotation/CompleteRotation: al più UNA versione 'rotating' per
+	// vault alla volta. È la fonte di verità per "è in corso un rinnovo
+	// adesso?" — CurrentVersion da sola non basta: resta deliberatamente
+	// sulla versione attiva VECCHIA per tutta la durata di una rotazione
+	// (vedi il suo commento), quindi non può essere usata per rilevare se
+	// una rotazione sia in corso né per sapere verso quale versione si sta
+	// migrando.
+	RotatingVersion(ctx context.Context, vaultID string) (int, error)
+
+	// StartRotation crea una nuova versione 'rotating'. store.ErrExists se
+	// un'altra versione 'rotating' esiste già per questo vault (invariante
+	// "al più una alla volta" imposta a livello di database, non solo
+	// controllata prima della chiamata — un controllo precedente via
+	// RotatingVersion()==0 non basta da solo: due chiamate concorrenti
+	// possono entrambe superarlo prima che l'altra scriva, vedi il commento
+	// sull'indice parziale in internal/store/pg/keys.go). Il chiamante
+	// (startOrContinueRotation) tratta store.ErrExists come lo stesso esito
+	// idempotente "rotazione già in corso" che avrebbe ottenuto vedendo
+	// RotatingVersion()>0 fin dall'inizio, non come un errore.
 	StartRotation(ctx context.Context, vaultID, createdBy string) (newVersion int, err error)
 	PutMemberKey(ctx context.Context, vaultID string, version int, userID, wrappedKey, createdBy string) error
 	GetMemberKey(ctx context.Context, vaultID string, version int, userID string) (string, error) // store.ErrNotFound

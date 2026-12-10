@@ -176,7 +176,7 @@ func (s *Server) Routes() http.Handler {
 	mux.Handle("POST /api/secrets", createLimiter(createHandler))
 
 	// POST /api/secrets/{id}/reveal NON cambia (D10): il destinatario del
-	// link non è necessariamente un utente Sigillo autenticato, quindi resta
+	// link non è necessariamente un utente Vaulty autenticato, quindi resta
 	// accessibile senza sessione — nessuna modifica rispetto alla Fase 1.
 	mux.Handle("POST /api/secrets/{id}/reveal", revealLimiter(http.HandlerFunc(s.reveal)))
 

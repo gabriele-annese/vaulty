@@ -222,3 +222,40 @@ func TestChain_AppliesInOuterToInnerOrder(t *testing.T) {
 		}
 	}
 }
+
+// --- UICSP -------------------------------------------------------------
+//
+// Due regressioni reali, trovate SOLO testando l'app in un browser vero
+// (mai dai controlli automatici — go build/vet, npm run check/build,
+// vitest): (1) senza gli hash dello script inline di bootstrap di
+// SvelteKit, l'intera app restava una pagina bianca; (2) senza
+// 'wasm-unsafe-eval', hash-wasm (Argon2id) non riusciva a compilare il
+// proprio modulo WebAssembly. Questi test bloccano entrambe le regressioni.
+
+func TestUICSP_IncludesWasmUnsafeEval(t *testing.T) {
+	csp := UICSP("")
+	if !strings.Contains(csp, "'wasm-unsafe-eval'") {
+		t.Fatalf("UICSP deve sempre includere 'wasm-unsafe-eval' in script-src (richiesto da hash-wasm/Argon2id): %q", csp)
+	}
+	if strings.Contains(csp, "'unsafe-eval'") && !strings.Contains(csp, "'wasm-unsafe-eval'") {
+		t.Fatalf("non deve mai comparire 'unsafe-eval' senza il prefisso wasm-: %q", csp)
+	}
+}
+
+func TestUICSP_IncludesScriptHashesWhenProvided(t *testing.T) {
+	csp := UICSP("'sha256-AAAA'")
+	if !strings.Contains(csp, "'sha256-AAAA'") {
+		t.Fatalf("UICSP deve includere gli hash passati: %q", csp)
+	}
+}
+
+func TestUICSP_ValidWithoutHashes(t *testing.T) {
+	// Il placeholder di bootstrap (internal/webui/dist/200.html) non ha
+	// alcuno script inline: ShellScriptHashes() ritorna "" in quel caso, e
+	// UICSP deve restare una policy valida (solo senza hash extra), non
+	// fallire o produrre una stringa malformata.
+	csp := UICSP("")
+	if !strings.Contains(csp, "script-src 'self' 'wasm-unsafe-eval'") {
+		t.Fatalf("script-src inatteso senza hash: %q", csp)
+	}
+}

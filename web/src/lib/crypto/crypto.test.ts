@@ -20,12 +20,12 @@ const NONCE = Uint8Array.from({ length: 12 }, (_, i) => i);
 const VECTORS: { plain: Plain; payload: string }[] = [
 	{
 		plain: { t: 'text', d: 'ciao' },
-		payload: 'v1.AAECAwQFBgcICQoLPCCiOf_Htn71NbWnk41aV6G17lWfWSL-Mj7v3eui4ltn7BHH2Hdo'
+		payload: 'v1.AAECAwQFBgcICQoLPCCiOf_Htn71NbWnk41aV6G17lWfWSL-749AtRfqvA4u-PTSHHyh'
 	},
 	{
 		plain: { t: 'text', d: 'password: S3gr3t0!' },
 		payload:
-			'v1.AAECAwQFBgcICQoLPCCiOf_Htn71NbWnk41aV6Gm5keDDDAOXF3F1i4OcoF1II_e0vEzgdha40INk5-2qK8bfEU'
+			'v1.AAECAwQFBgcICQoLPCCiOf_Htn71NbWnk41aV6Gm5keDDDAOXF3F1i4OcoF1II_e0saw2oymYcrbITfDbPAx6R8'
 	}
 ];
 

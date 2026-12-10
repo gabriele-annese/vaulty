@@ -17,10 +17,19 @@ import (
 	"github.com/gabriele-annese/vaulty/internal/store/pg"
 	"github.com/gabriele-annese/vaulty/internal/store/redisstore"
 	"github.com/gabriele-annese/vaulty/internal/vault"
+	"github.com/gabriele-annese/vaulty/internal/webui"
 	"github.com/redis/go-redis/v9"
 )
 
 func main() {
+	// `vaulty --healthcheck`: vedi il commento su runHealthcheckAndExit in
+	// healthcheck.go. Intercettato qui, PRIMA di loadConfig(): una sonda di
+	// salute non deve fallire solo perché manca una variabile d'ambiente
+	// obbligatoria per il server vero (es. VAULTY_KEYCLOAK_CLIENT_SECRET).
+	if len(os.Args) > 1 && os.Args[1] == "--healthcheck" {
+		runHealthcheckAndExit()
+	}
+
 	cfg, err := loadConfig()
 	if err != nil {
 		// Non abbiamo ancora un logger strutturato: dipende esso stesso
@@ -77,7 +86,7 @@ func main() {
 	}
 	defer redisClient.Close()
 
-	sessions := auth.NewRedisSessionStore(redisClient, "sigillo:")
+	sessions := auth.NewRedisSessionStore(redisClient, "vaulty:")
 
 	// Scelta dello store dei SEGRETI: la condizione è già stata validata in
 	// loadConfig() (un valore diverso da "memory"/"redis" fa fallire
@@ -219,17 +228,38 @@ func main() {
 		api.SecurityHeaders(api.SecurityHeadersConfig{HSTS: cfg.HSTS}),
 	)
 
-	root := http.NewServeMux()
-	root.Handle("/api/secrets", apiHandler)
-	root.Handle("/api/secrets/", apiHandler)
-	root.Handle("/healthz", apiHandler)
-	root.Handle("/api/me", authHandler)
-	root.Handle("/auth/", authHandler)
-	root.Handle("/api/me/identity", personalVaultProtected) // identità crittografica: non specifica di un vault, qualunque utente autenticato
-	root.Handle("/api/vault/personal", personalVaultProtected)
-	root.Handle("/api/vault/personal/", personalVaultProtected)
-	root.Handle("/api/vault/company", companyVaultProtected)
-	root.Handle("/api/vault/company/", companyVaultProtected)
+	// internal/webui serve la build statica del frontend (Fase 3): avvolto
+	// con Recover/RequestLogger/SecurityHeaders come auth/vault sopra (non
+	// si auto-avvolge, stesso motivo), ma con una CSP DIVERSA (api.UICSP,
+	// non il default "default-src 'none'" dell'API: qui c'è davvero del
+	// contenuto self da permettere — vedi il commento su UICSP in
+	// internal/api/middleware.go).
+	//
+	// scriptHashes va calcolato QUI, non una volta per tutte come costante:
+	// dipende dal contenuto REALE dello shell HTML attualmente imbeddato
+	// (placeholder di bootstrap o build vera), che cambia a ogni deploy.
+	// Fallisce l'avvio se il calcolo va in errore (es. lo shell non è
+	// leggibile per qualche motivo): un errore qui significherebbe servire
+	// un frontend che non funziona affatto (CSP che blocca il proprio
+	// bootstrap), meglio non partire che partire rotto in silenzio.
+	scriptHashes, err := webui.ShellScriptHashes()
+	if err != nil {
+		logger.Error("calcolo degli hash CSP dello shell frontend fallito", "err", err)
+		os.Exit(1)
+	}
+	uiHandler := api.Chain(webui.Handler(),
+		api.Recover(logger),
+		api.RequestLogger(logger),
+		api.SecurityHeaders(api.SecurityHeadersConfig{HSTS: cfg.HSTS, CSP: api.UICSP(scriptHashes)}),
+	)
+
+	root := buildRootMux(rootHandlers{
+		api:                    apiHandler,
+		auth:                   authHandler,
+		personalVaultProtected: personalVaultProtected,
+		companyVaultProtected:  companyVaultProtected,
+		ui:                     uiHandler,
+	})
 
 	httpServer := &http.Server{
 		Addr:    cfg.Addr,
@@ -300,6 +330,58 @@ func main() {
 		os.Exit(1)
 	}
 	logger.Info("shutdown completato")
+}
+
+// rootHandlers raccoglie gli handler già completamente assemblati (ognuno
+// già avvolto con i propri middleware) che buildRootMux deve solo
+// registrare sui path giusti. Separato in un tipo proprio (invece di
+// passare 5 parametri posizionali a buildRootMux) solo per leggibilità ai
+// call site — nessun significato semantico oltre quello.
+type rootHandlers struct {
+	api                    http.Handler
+	auth                   http.Handler
+	personalVaultProtected http.Handler
+	companyVaultProtected  http.Handler
+	ui                     http.Handler
+}
+
+// buildRootMux assembla il mux radice: puramente cablaggio di path→handler,
+// zero I/O, zero dipendenza da config/Postgres/Redis — per questo è
+// un(a funzione) a parte, testabile da sola con handler finti (vedi
+// routes_test.go), invece di restare inline dentro main() dove nessun test
+// potrebbe mai raggiungerla senza avviare un server reale.
+//
+// Bug corretto qui (trovato testando il cambio passphrase in un browser
+// vero, non da go build/vet/test — questo stesso file non aveva alcun
+// test prima): "/api/me/identity" era registrato SENZA la seconda riga
+// "/api/me/identity/" (prefisso) che invece /api/vault/personal e
+// /api/vault/company hanno sempre avuto. ServeMux (Go 1.22+) non tratta un
+// pattern senza "/" finale come prefisso di nulla: PUT
+// /api/me/identity/passphrase non trovava corrispondenza su QUESTO mux e
+// cadeva silenziosamente sul fallback SPA (root.Handle("/", ui) sotto),
+// che risponde SEMPRE 200 con lo shell HTML per qualunque path non
+// altrimenti registrato — un client che controlla solo res.ok (mai il
+// content-type) interpreta quel 200 come una richiesta riuscita, mentre in
+// realtà non ha mai raggiunto internal/vault.
+func buildRootMux(h rootHandlers) *http.ServeMux {
+	root := http.NewServeMux()
+	root.Handle("/api/secrets", h.api)
+	root.Handle("/api/secrets/", h.api)
+	root.Handle("/healthz", h.api)
+	root.Handle("/api/me", h.auth)
+	root.Handle("/auth/", h.auth)
+	root.Handle("/api/me/identity", h.personalVaultProtected) // identità crittografica: non specifica di un vault, qualunque utente autenticato
+	root.Handle("/api/me/identity/", h.personalVaultProtected)
+	root.Handle("/api/vault/personal", h.personalVaultProtected)
+	root.Handle("/api/vault/personal/", h.personalVaultProtected)
+	root.Handle("/api/vault/company", h.companyVaultProtected)
+	root.Handle("/api/vault/company/", h.companyVaultProtected)
+	// "/" è il pattern MENO specifico: ServeMux (Go 1.22+) fa già vincere
+	// tutti i pattern sopra per le richieste che iniziano con quei prefissi,
+	// quindi questo handler riceve solo tutto il resto (asset del frontend
+	// e qualunque rotta che SvelteKit gestirà lato client).
+	root.Handle("/", h.ui)
+	return root
 }
 
 // csrfOnMutatingMethods applica csrf SOLO alle richieste che modificano

@@ -2,7 +2,7 @@
 // condiviso al posto della mappa in memoria di store.Memory.
 //
 // Il motivo per usare Redis non è solo "persistenza": è che in produzione
-// Sigillo può girare su più istanze del server (orizzontale), e la garanzia
+// Vaulty può girare su più istanze del server (orizzontale), e la garanzia
 // di lettura singola (T10 nel threat model) deve valere tra TUTTE le istanze,
 // non solo dentro al processo di una. Una mappa in memoria con un mutex
 // funziona benissimo con una sola istanza, ma con più istanze ognuna avrebbe
@@ -24,7 +24,7 @@ import (
 // Store implementa store.Store sopra un client Redis.
 type Store struct {
 	client *redis.Client
-	prefix string // namespacing delle chiavi, es. "sigillo:secret:"
+	prefix string // namespacing delle chiavi, es. "vaulty:secret:"
 }
 
 // New crea un redisstore.Store a partire da un client già configurato
@@ -33,7 +33,7 @@ type Store struct {
 func New(client *redis.Client) *Store {
 	return &Store{
 		client: client,
-		prefix: "sigillo:secret:",
+		prefix: "vaulty:secret:",
 	}
 }
 
@@ -41,9 +41,9 @@ func New(client *redis.Client) *Store {
 //
 // Perché un prefisso: Redis è spesso condiviso tra più servizi/scopi
 // (cache, code, sessioni...) sulla stessa istanza. Senza un prefisso dedicato
-// un id generato da Sigillo potrebbe collidere per puro caso con una chiave
+// un id generato da Vaulty potrebbe collidere per puro caso con una chiave
 // usata da un'altra parte del sistema, oppure rendere impossibile fare
-// pulizia/osservabilità mirata (es. "quante chiavi di Sigillo ci sono?").
+// pulizia/osservabilità mirata (es. "quante chiavi di Vaulty ci sono?").
 func (s *Store) key(id string) string {
 	return s.prefix + id
 }

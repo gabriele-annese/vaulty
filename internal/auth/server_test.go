@@ -31,9 +31,9 @@ func newTestServer(t *testing.T) (*Server, *fakeSessionStore, *fakeUserRepo) {
 	users := newFakeUserRepo()
 	cfg := Config{
 		IssuerURL:     "http://127.0.0.1:1",
-		ClientID:      "sigillo-web",
+		ClientID:      "vaulty-web",
 		ClientSecret:  "secret",
-		RedirectURL:   "https://sigillo.example/auth/callback",
+		RedirectURL:   "https://vaulty.example/auth/callback",
 		PublicBaseURL: testAllowedOrigin,
 		MaxUsers:      10,
 		SessionTTL:    time.Hour,
@@ -195,7 +195,7 @@ func TestHandleLoginFailsClosedWhenProviderUnreachable(t *testing.T) {
 
 // TestHandleCallbackWithoutPendingCookieIsBadRequest verifica la parte di
 // /auth/callback che non richiede alcuna rete: senza il cookie temporaneo
-// sigillo_login (es. l'utente arriva su questo URL direttamente, o il
+// vaulty_login (es. l'utente arriva su questo URL direttamente, o il
 // cookie è scaduto/bloccato dal browser), la richiesta va rifiutata PRIMA
 // di qualunque tentativo di parlare con Keycloak.
 func TestHandleCallbackWithoutPendingCookieIsBadRequest(t *testing.T) {

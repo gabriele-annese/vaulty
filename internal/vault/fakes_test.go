@@ -34,9 +34,18 @@ type memStore struct {
 
 	logicalMembers map[string]map[string]bool // vaultID -> set(userID)
 
-	keyVersions map[string]int    // vaultID -> versione corrente (0 = non inizializzato)
-	memberKeys  map[string]string // "vaultID|version|userID" -> wrappedKey
-	retired     map[string]bool   // "vaultID|version" -> true se CompleteRotation è stata chiamata
+	// activeVersion/rotatingVersion/maxVersion replicano la stessa
+	// distinzione a tre stati di vault_key_versions.status in Postgres
+	// (active/rotating/retired, vedi internal/store/pg/keys.go): un unico
+	// contatore "versione corrente" nasconderebbe esattamente il bug che
+	// questi test devono poter catturare (CurrentVersion che resta
+	// sull'attiva VECCHIA per tutta la durata di una rotazione, distinta
+	// dalla versione rotating verso cui si sta migrando).
+	activeVersion   map[string]int    // vaultID -> versione 'active' (0 = non inizializzato)
+	rotatingVersion map[string]int    // vaultID -> versione 'rotating' in corso (0 = nessuna)
+	maxVersion      map[string]int    // vaultID -> massimo numero di versione mai allocato
+	memberKeys      map[string]string // "vaultID|version|userID" -> wrappedKey
+	retired         map[string]bool   // "vaultID|version" -> true se CompleteRotation è stata chiamata
 
 	items      map[string]Item // itemID -> Item
 	nextItemID int
@@ -46,13 +55,15 @@ type memStore struct {
 
 func newMemStore() *memStore {
 	return &memStore{
-		personalVaults: map[string]Vault{},
-		identities:     map[string][2]string{},
-		logicalMembers: map[string]map[string]bool{},
-		keyVersions:    map[string]int{},
-		memberKeys:     map[string]string{},
-		retired:        map[string]bool{},
-		items:          map[string]Item{},
+		personalVaults:  map[string]Vault{},
+		identities:      map[string][2]string{},
+		logicalMembers:  map[string]map[string]bool{},
+		activeVersion:   map[string]int{},
+		rotatingVersion: map[string]int{},
+		maxVersion:      map[string]int{},
+		memberKeys:      map[string]string{},
+		retired:         map[string]bool{},
+		items:           map[string]Item{},
 	}
 }
 
@@ -138,6 +149,17 @@ func (m *memStore) GetPublicKey(ctx context.Context, userID string) (string, err
 	return id[0], nil
 }
 
+func (m *memStore) UpdatePrivateKey(ctx context.Context, userID, newEncryptedPrivateKey string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	id, ok := m.identities[userID]
+	if !ok {
+		return store.ErrNotFound
+	}
+	m.identities[userID] = [2]string{id[0], newEncryptedPrivateKey}
+	return nil
+}
+
 // ---------- MembershipRepo ----------
 
 func (m *memStore) ListLogicalMembers(ctx context.Context, vaultID string) ([]string, error) {
@@ -178,14 +200,30 @@ func (m *memStore) IsLogicalMember(ctx context.Context, vaultID, userID string) 
 func (m *memStore) CurrentVersion(ctx context.Context, vaultID string) (int, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.keyVersions[vaultID], nil
+	return m.activeVersion[vaultID], nil
+}
+
+func (m *memStore) RotatingVersion(ctx context.Context, vaultID string) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.rotatingVersion[vaultID], nil
 }
 
 func (m *memStore) StartRotation(ctx context.Context, vaultID, createdBy string) (int, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.keyVersions[vaultID]++
-	return m.keyVersions[vaultID], nil
+	// Stessa invariante imposta a livello di database dal vero Postgres
+	// (indice parziale, vedi internal/store/pg/keys.go): al più una
+	// versione 'rotating' per vault. Senza questo controllo anche qui, il
+	// fake nasconderebbe di nuovo la classe di bug che ha già reso invisibile
+	// il bug di D22 ai test unitari la prima volta.
+	if m.rotatingVersion[vaultID] != 0 {
+		return 0, store.ErrExists
+	}
+	m.maxVersion[vaultID]++
+	v := m.maxVersion[vaultID]
+	m.rotatingVersion[vaultID] = v
+	return v, nil
 }
 
 func (m *memStore) PutMemberKey(ctx context.Context, vaultID string, version int, userID, wrappedKey, createdBy string) error {
@@ -220,7 +258,13 @@ func (m *memStore) ListMembersMissingKey(ctx context.Context, vaultID string, ve
 func (m *memStore) CompleteRotation(ctx context.Context, vaultID string, version int) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.retired[fmt.Sprintf("%s|%d", vaultID, version)] = true
+	if prevActive := m.activeVersion[vaultID]; prevActive != 0 && prevActive != version {
+		m.retired[fmt.Sprintf("%s|%d", vaultID, prevActive)] = true
+	}
+	if m.rotatingVersion[vaultID] == version {
+		m.rotatingVersion[vaultID] = 0
+	}
+	m.activeVersion[vaultID] = version
 	return nil
 }
 

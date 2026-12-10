@@ -20,7 +20,7 @@ import (
 // applicativa vera e propria, questo esiste solo per la durata di un login
 // in corso). Tenerli separati evita che un login mai completato lasci in
 // giro un cookie che assomigli a una sessione valida.
-const loginCookieName = "sigillo_login"
+const loginCookieName = "vaulty_login"
 
 // loginPendingTTL è quanto un login può restare "in corso" prima di dover
 // essere ripetuto da capo: tempo ragionevole per l'interazione umana con la
@@ -48,7 +48,7 @@ type Server struct {
 	// da CONTRACTS.md) e NewProvider fa una richiesta HTTP di discovery:
 	// farla già in New() legherebbe la costruzione del Server alla
 	// disponibilità IMMEDIATA di Keycloak al boot del processo, mentre
-	// l'ordine di avvio di Keycloak e del server Sigillo in docker compose
+	// l'ordine di avvio di Keycloak e del server Vaulty in docker compose
 	// non è garantito. Meglio fallire (con un 500 esplicito) alla prima
 	// richiesta reale su /auth/login o /auth/callback se Keycloak non è
 	// ancora pronto, piuttosto che bloccare l'intero processo all'avvio.
@@ -425,7 +425,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 // il Single Sign-On a livello di BROWSER, con un proprio cookie di sessione
 // sull'IdP, del tutto indipendente dal nostro SessionCookieName. Se ci
 // limitassimo a cancellare solo la sessione locale, l'utente risulterebbe
-// disconnesso da Sigillo ma la sessione SSO su Keycloak resterebbe attiva:
+// disconnesso da Vaulty ma la sessione SSO su Keycloak resterebbe attiva:
 // al primo /auth/login successivo (anche involontario, es. riapertura di un
 // bookmark) Keycloak riconoscerebbe l'utente già autenticato e lo
 // rimanderebbe indietro con un nuovo codice SENZA alcuna interazione —
@@ -450,7 +450,7 @@ func (s *Server) buildLogoutURL(ctx context.Context) string {
 	if err != nil {
 		// Il logout LOCALE (sopra) è già avvenuto: anche se il discovery
 		// OIDC fallisse qui (es. Keycloak momentaneamente irraggiungibile),
-		// l'utente è già disconnesso da Sigillo. Rispondiamo comunque 200
+		// l'utente è già disconnesso da Vaulty. Rispondiamo comunque 200
 		// con logout_url vuoto, invece di un 500 che farebbe pensare al
 		// frontend che il logout non sia riuscito per niente.
 		s.logger.Warn("logout: discovery OIDC fallita, nessun logout RP-Initiated", "err_type", errorType(err))
@@ -481,7 +481,7 @@ func (s *Server) buildLogoutURL(ctx context.Context) string {
 
 // handleMe è protetta da RequireSession (vedi Routes). Il csrf_token viene
 // esposto SOLO qui, una volta: il frontend lo tiene in memoria/
-// sessionStorage e lo rimanda sull'header X-Sigillo-CSRF per le richieste
+// sessionStorage e lo rimanda sull'header X-Vaulty-CSRF per le richieste
 // che modificano stato. Nessun altro endpoint deve ripeterlo nella
 // risposta, altrimenti basterebbe intercettare QUALSIASI risposta JSON per
 // ottenerlo, vanificando il senso di tenerlo fuori dal cookie.

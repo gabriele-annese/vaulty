@@ -14,7 +14,7 @@ import (
 // redisSessionStore implementa SessionStore (e, internamente, anche
 // pendingStateStore — vedi pending.go) sopra un client Redis condiviso.
 //
-// Stesso motivo architetturale di internal/store/redisstore: Sigillo può
+// Stesso motivo architetturale di internal/store/redisstore: Vaulty può
 // girare su più istanze dietro un load balancer, e sia le sessioni sia lo
 // stato di login pendente devono essere visibili da TUTTE le istanze, non
 // solo da quella che ha gestito la richiesta precedente (/auth/login può
@@ -25,7 +25,7 @@ type redisSessionStore struct {
 }
 
 // NewRedisSessionStore crea un SessionStore Redis-backed. keyPrefix fa da
-// namespace (es. "sigillo:auth:"), stesso motivo del prefisso in
+// namespace (es. "vaulty:auth:"), stesso motivo del prefisso in
 // internal/store/redisstore: Redis è spesso condiviso tra più scopi sulla
 // stessa istanza, e senza un prefisso dedicato le chiavi di sessione
 // potrebbero collidere per caso con quelle usate da internal/store/redisstore
@@ -139,7 +139,7 @@ func (r *redisSessionStore) Delete(ctx context.Context, sid string) error {
 // sullo stesso client Redis, in un namespace di chiavi separato
 // ("login:" invece di "sess:"): stato di login pendente e sessioni attive
 // non devono mai potersi confondere, anche solo per leggibilità quando si
-// ispeziona Redis manualmente (es. KEYS "sigillo:auth:*" in debug).
+// ispeziona Redis manualmente (es. KEYS "vaulty:auth:*" in debug).
 func (r *redisSessionStore) SavePending(ctx context.Context, id string, p pendingLogin, ttl time.Duration) error {
 	data, err := json.Marshal(p)
 	if err != nil {

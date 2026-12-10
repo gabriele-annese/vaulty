@@ -132,7 +132,7 @@ type Session struct {
     AccessExpiresAt          time.Time
 }
 
-const SessionCookieName = "sigillo_session" // HttpOnly; Secure; SameSite=Lax
+const SessionCookieName = "vaulty_session" // HttpOnly; Secure; SameSite=Lax
 
 type SessionStore interface { // implementato da Task A stesso, backend Redis
     Create(ctx context.Context, s Session, ttl time.Duration) (sid string, err error)
@@ -177,7 +177,7 @@ func (s *Server) Routes() http.Handler
 // sessione dal context).
 func RequireSession(sessions SessionStore, logger *slog.Logger) func(http.Handler) http.Handler
 func RequireCompanyMember() func(http.Handler) http.Handler
-func RequireCSRF(allowedOrigin string) func(http.Handler) http.Handler // header X-Sigillo-CSRF == Session.CSRFToken, + controllo Origin
+func RequireCSRF(allowedOrigin string) func(http.Handler) http.Handler // header X-Vaulty-CSRF == Session.CSRFToken, + controllo Origin
 
 // SessionFromContext legge la sessione già validata da RequireSession (chiave di context
 // privata del package). Usata da /api/me, da internal/vault e dal task E su internal/api.
@@ -237,6 +237,7 @@ type MembershipRepo interface {
 
 type KeyRepo interface {
     CurrentVersion(ctx context.Context, vaultID string) (int, error) // 0 = non ancora inizializzato
+    RotatingVersion(ctx context.Context, vaultID string) (int, error) // 0 = nessuna rotazione in corso (D22, Fase 3)
     StartRotation(ctx context.Context, vaultID, createdBy string) (newVersion int, err error)
     PutMemberKey(ctx context.Context, vaultID string, version int, userID, wrappedKey, createdBy string) error
     GetMemberKey(ctx context.Context, vaultID string, version int, userID string) (string, error) // store.ErrNotFound
@@ -313,10 +314,102 @@ type Options struct {
 |---|---|---|
 | `VAULTY_MAX_USERS` | `20` | vedi D11: nome diverso da `SIGILLO_MAX_USERS` del brief, per coerenza col resto |
 | `VAULTY_POSTGRES_DSN` | — (obbligatoria) | formato `postgres://...`, passata a `pgx` |
-| `VAULTY_KEYCLOAK_ISSUER_URL` | — (obbligatoria) | es. `https://keycloak.example/realms/sigillo` |
+| `VAULTY_KEYCLOAK_ISSUER_URL` | — (obbligatoria) | es. `https://keycloak.example/realms/vaulty` |
 | `VAULTY_KEYCLOAK_CLIENT_ID` | — (obbligatoria) | client *confidential* |
 | `VAULTY_KEYCLOAK_CLIENT_SECRET` | — (obbligatoria) | mai loggata |
-| `VAULTY_PUBLIC_BASE_URL` | — (obbligatoria) | es. `https://sigillo.example` — usata per `redirect_uri` e per il controllo `Origin` del CSRF |
+| `VAULTY_PUBLIC_BASE_URL` | — (obbligatoria) | es. `https://vaulty.example` — usata per `redirect_uri` e per il controllo `Origin` del CSRF |
 | `VAULTY_SESSION_TTL` | `24h` | `time.ParseDuration` |
 
 Stesso principio di `cmd/server/config.go` esistente: assente→default se ne ha uno, altrimenti errore esplicito all'avvio; presente-ma-malformato→errore sempre, mai un default silenzioso.
+
+---
+
+# Contratti condivisi — Fase 3 (frontend)
+
+## Correzioni al backend di Fase 2 (fatte, Task 0 — lacune nel contratto scoperte progettando il frontend)
+
+```
+GET /api/vault/personal/key              → 200 {"wrapped_key","key_version"} | 404
+GET /api/vault/company/key[?version=N]   → 200 {"wrapped_key","key_version"} | 404 | 400 (version malformato)
+GET /api/vault/company/members/{userID}/public-key → 200 {"public_key"} | 404
+PUT /api/me/identity/passphrase          → body {"encrypted_private_key"}, 200 {"status":"ok"} | 404 (nessuna identità)
+```
+Tutte dietro le stesse guardie delle rotte esistenti (`RequireSession`, le `company/*` anche `RequireCompanyMember`). Implementate in `internal/vault/{personal,company,identity}.go`, testate con fake (`vault_test.go`) e contro Postgres reale (`internal/store/pg/vault_http_integration_test.go`).
+
+## Schema del contenuto di un elemento del vault (plaintext prima di `vi1.…`, D17)
+
+```ts
+type VaultItemContent =
+  | { t: 'text'; title: string; d: string }
+  | { t: 'file'; title: string; n: string; m: string; d: string } // d = base64url del file
+```
+
+## `internal/webui` (Task 0)
+
+```go
+package webui
+
+//go:embed dist
+var distFS embed.FS
+
+func FS() fs.FS             // fs.Sub(distFS, "dist")
+func Handler() http.Handler // asset con hash → cache lunga; tutto il resto → dist/200.html
+```
+Nessuna conoscenza di CSP/policy di sicurezza (D16) — puro file serving. `internal/webui/dist/200.html` è un placeholder COMMITTATO (con `.gitignore` locale che esclude tutto il resto), così `go build ./...` compila sempre anche senza build frontend mai eseguita.
+
+## `internal/api` — CSP parametrizzabile (Task 0)
+
+```go
+type SecurityHeadersConfig struct {
+    HSTS bool
+    CSP  string // vuoto → comportamento attuale invariato ("default-src 'none'; frame-ancestors 'none'")
+}
+
+const DefaultUICSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; " +
+    "font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; " +
+    "form-action 'self'; frame-ancestors 'none'"
+```
+
+## `cmd/server/main.go` — wiring (Task 0)
+
+`root.Handle("/", api.Chain(webui.Handler(), api.Recover(logger), api.RequestLogger(logger), api.SecurityHeaders(api.SecurityHeadersConfig{HSTS: cfg.HSTS, CSP: api.DefaultUICSP})))` — nessuna altra riga del mux esistente cambia (pattern meno specifico, `ServeMux` fa già vincere `/api/`, `/auth/`, `/healthz`).
+
+## Frontend — stato client-side (Task B/C, firme fissate per sbloccare Task A/D in parallelo)
+
+```ts
+// web/src/lib/state/session.svelte.ts (Task B)
+export interface SessionUser { user_id: string; email: string; is_company_member: boolean; csrf_token: string }
+export class SessionState {
+  user: SessionUser | null;       // $state
+  status: 'unknown' | 'authenticated' | 'anonymous'; // $state
+  ensureLoaded(): Promise<void>;
+  refresh(): Promise<void>;
+}
+export const session: SessionState;
+
+// web/src/lib/state/vault-keys.svelte.ts (Task C) — SOLO in memoria, mai persistito
+export class VaultKeysState {
+  identityPrivateKey: Uint8Array | null; // $state
+  identityPublicKey: Uint8Array | null;  // $state
+  personalVaultKey: Uint8Array | null;   // $state
+  companyVaultKey: Uint8Array | null;    // $state
+  get isUnlocked(): boolean;
+  lock(): void; // azzera i buffer e le chiavi, va chiamato al logout
+}
+export const vaultKeys: VaultKeysState;
+
+// web/src/lib/api/vault-shared.ts (Task C) — CRUD elementi comune personale/aziendale
+export interface VaultItem { id: string; vaultId: string; keyVersion: number; ciphertext: string; createdBy: string; createdAt: string; updatedAt: string }
+export async function listItems(base: '/api/vault/personal' | '/api/vault/company'): Promise<VaultItem[]>
+export async function createItem(base: string, keyVersion: number, ciphertext: string): Promise<VaultItem>
+export async function updateItem(base: string, id: string, keyVersion: number, ciphertext: string): Promise<void>
+export async function deleteItem(base: string, id: string): Promise<void>
+```
+
+## Rotte SvelteKit (D14, nomi in italiano)
+
+`/`, `/login`, `/condividi`, `/s/[id]`, `/vault` (+layout gate), `/vault/personale`, `/vault/aziendale`, `/impostazioni`.
+
+## Decomposizione task (dopo Task 0)
+
+Task A (condividi/link-pronto/apri-segreto) — Task B (login/layout/tema/impostazioni+cambio passphrase) — Task C (vault personale + stato) — Task D (vault aziendale, dipende dalle firme sopra) — Task E (Playwright, dopo A-D, D15: route mocking).

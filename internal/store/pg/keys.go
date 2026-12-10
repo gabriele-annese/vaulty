@@ -21,6 +21,14 @@ import (
 // caso è meglio propagare l'errore che continuare a riprovare all'infinito.
 const maxStartRotationAttempts = 5
 
+// oneRotatingPerVaultConstraint è il nome dell'indice unico parziale (vedi
+// la migrazione 0001_initial.sql) che garantisce al più una versione
+// 'rotating' per vault: usato per distinguere QUESTA violazione 23505 da
+// quella, diversa, sulla chiave primaria (vault_id, version) — le due
+// richiedono reazioni opposte (store.ErrExists, mai un retry, per questa;
+// retry per l'altra, vedi il commento su StartRotation).
+const oneRotatingPerVaultConstraint = "vault_key_versions_one_rotating_per_vault"
+
 // Keys implementa vault.KeyRepo sopra Postgres, sulle tabelle
 // vault_key_versions (le "epoche" della chiave simmetrica di un vault) e
 // vault_member_keys (la chiave di una data epoca, wrappata per un membro).
@@ -61,6 +69,25 @@ func (k *Keys) CurrentVersion(ctx context.Context, vaultID string) (int, error) 
 	return version, nil
 }
 
+// RotatingVersion ritorna la versione con status='rotating' per vaultID, se
+// una rotazione (o la primissima inizializzazione) è in corso; 0 se
+// nessuna. Vedi il commento su questo metodo in vault.KeyRepo per perché
+// serve accanto a CurrentVersion, non al suo posto.
+func (k *Keys) RotatingVersion(ctx context.Context, vaultID string) (int, error) {
+	var version int
+	err := k.pool.QueryRow(ctx,
+		`SELECT version FROM vault_key_versions WHERE vault_id = $1 AND status = 'rotating'`,
+		vaultID,
+	).Scan(&version)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, nil
+		}
+		return 0, fmt.Errorf("pg: RotatingVersion: %w", err)
+	}
+	return version, nil
+}
+
 // StartRotation crea una nuova versione della chiave di vault (version =
 // MAX(version esistenti)+1, oppure 1 se non ne esiste ancora nessuna: questa
 // stessa funzione è usata sia per iniziare una rotazione vera e propria sia
@@ -96,6 +123,26 @@ func (k *Keys) CurrentVersion(ctx context.Context, vaultID string) (int, error) 
 //     SQLSTATE 23505 per la seconda delle due: la intercettiamo e riproviamo
 //     da capo (ormai la prima riga esiste, quindi il retry rientra nel caso
 //     1 e procede senza ambiguità).
+//
+// Un SECONDO vincolo UNIQUE, distinto da quello sopra, esiste apposta per un
+// terzo caso che NÉ il FOR UPDATE NÉ il retry-su-chiave-primaria coprono:
+// due chiamate concorrenti che vogliono ENTRAMBE avviare una NUOVA
+// rotazione mentre NESSUNA è ancora in corso (es. due membri che cliccano
+// "rinnova" nello stesso istante). Il chiamante (internal/vault/rotation.go)
+// controlla prima RotatingVersion()==0 e POI chiama StartRotation: tra le
+// due letture e le due scritture non c'è alcuna atomicità lato applicativo
+// (TOCTOU), quindi entrambe le chiamate possono arrivare qui convinte che
+// "nessuna rotazione sia in corso" — e CALCOLERANNO versioni DIVERSE (la
+// prima MAX+1, la seconda MAX+2, perché il FOR UPDATE le serializza "a
+// turno", non le fa fallire a vicenda): senza un vincolo dedicato,
+// produrrebbero due righe 'rotating' simultanee per lo stesso vault (bug
+// confermato con un test di concorrenza reale prima di questa correzione).
+// L'indice parziale `vault_key_versions_one_rotating_per_vault` (vedi la
+// migrazione) rende impossibile la SECONDA di queste due INSERT: la
+// intercettiamo per nome del vincolo (non per codice SQLSTATE, uguale per
+// entrambi i vincoli) e la traduciamo in store.ErrExists — "una rotazione è
+// già in corso", non "riprova", perché riprovare qui produrrebbe solo
+// un'altra versione anch'essa destinata a violare lo stesso vincolo.
 func (k *Keys) StartRotation(ctx context.Context, vaultID, createdBy string) (int, error) {
 	var newVersion int
 
@@ -107,6 +154,9 @@ func (k *Keys) StartRotation(ctx context.Context, vaultID, createdBy string) (in
 
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == uniqueViolation {
+			if pgErr.ConstraintName == oneRotatingPerVaultConstraint {
+				return 0, store.ErrExists
+			}
 			continue // race sulla primissima versione: riprova, vedi commento sopra
 		}
 		return 0, fmt.Errorf("pg: StartRotation: %w", err)

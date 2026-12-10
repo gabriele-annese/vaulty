@@ -1,0 +1,26 @@
+# Vedi deploy/compose.prod.yml e docs/DEPLOY.md. Due destinazioni sullo
+# stesso dominio:
+#   /idp/*   → Keycloak (KC_HOSTNAME è configurato con lo stesso percorso,
+#              vedi compose.prod.yml — DEVONO restare sincronizzati: un
+#              prefisso diverso qui senza cambiare anche KC_HOSTNAME
+#              romperebbe i redirect di Keycloak).
+#   tutto il resto → l'app (che ha le PROPRIE rotte /auth/login,
+#              /auth/callback, /auth/logout — il pattern BFF di
+#              internal/auth: SONO rotte dell'app, non di Keycloak, per
+#              questo Keycloak non può stare anche lui su "/auth/", servono
+#              due prefissi diversi).
+#
+# {$VAULTY_DOMAIN} SENZA default: Caddy rifiuta di avviarsi se la variabile
+# non è impostata, piuttosto che tentare un certificato TLS per un dominio
+# placeholder che nessuno possiede.
+{$VAULTY_DOMAIN} {
+	encode gzip zstd
+
+	handle_path /idp/* {
+		reverse_proxy keycloak:8080
+	}
+
+	handle {
+		reverse_proxy app:8080
+	}
+}
