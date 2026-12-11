@@ -11,20 +11,34 @@
 	// quel gate (non tutti gli utenti sono membri aziendali): lo sblocco è LAZY e vive qui,
 	// in inizializzaVault() — vedi anche il commento nel gate generale, +layout.svelte.
 	import { onMount } from 'svelte';
+	import { SvelteSet } from 'svelte/reactivity';
 	import { decryptItem, encryptItem, wrapVaultKey, unwrapVaultKey, type ItemContext } from '#lib/crypto/vault.ts';
 	import { b64urlDecode, generateKey } from '#lib/crypto/crypto.ts';
 	import { session } from '#lib/state/session.svelte.ts';
 	import { vaultKeys } from '#lib/state/vault-keys.svelte.ts';
+	import { vaultViewPrefs } from '#lib/state/vault-view-prefs.svelte.ts';
 	import {
-		createItem,
+		createItemWithRealId,
 		deleteItem,
 		encodeItemContent,
 		decodeItemContent,
 		listItems,
 		updateItem,
+		type FolderNode,
 		type VaultItem,
 		type VaultItemContent
 	} from '#lib/api/vault-shared.ts';
+	import { browse, unionOfTags, type ListEntry } from '#lib/vault/browse.ts';
+	import {
+		createFolder,
+		deleteFolderFlattenUp,
+		descendantIds,
+		folderPath,
+		moveFolder,
+		renameFolder,
+		sanitizeFolderTree,
+		FolderCycleError
+	} from '#lib/vault/folders.ts';
 	import {
 		getCompanyVaultStatus,
 		getCompanyKey,
@@ -41,14 +55,13 @@
 	import { Alert, AlertTitle, AlertDescription } from '#lib/components/ui/alert/index.ts';
 	import { Badge } from '#lib/components/ui/badge/index.ts';
 	import * as Tabs from '#lib/components/ui/tabs/index.ts';
-	import * as Dialog from '#lib/components/ui/dialog/index.ts';
-	import ItemForm from '#lib/components/vault/item-form.svelte';
+	import ItemForm, { type EditableItemContent } from '#lib/components/vault/item-form.svelte';
 	import ConfirmDialog from '#lib/components/vault/confirm-dialog.svelte';
+	import ItemViewDialog from '#lib/components/vault/item-view-dialog.svelte';
+	import VaultToolbar from '#lib/components/vault/vault-toolbar.svelte';
+	import FolderDialog, { type ParentOption } from '#lib/components/vault/folder-dialog.svelte';
+	import BrowseEntry from '#lib/components/vault/browse-entry.svelte';
 	import PlusIcon from '@lucide/svelte/icons/plus';
-	import PencilIcon from '@lucide/svelte/icons/pencil';
-	import TrashIcon from '@lucide/svelte/icons/trash';
-	import FileTextIcon from '@lucide/svelte/icons/file-text';
-	import FileIcon from '@lucide/svelte/icons/file';
 	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
 
 	const BASE = '/api/vault/company' as const;
@@ -158,32 +171,50 @@
 
 	// ---------- elementi ----------
 	//
-	// Stesso approccio del vault personale: una riga della lista porta SOLO titolo e tipo
-	// in chiaro (decifrati una volta al caricamento, sequenzialmente — mai in parallelo, e
-	// mai il resto del contenuto); il contenuto completo si decifra di nuovo solo quando
-	// l'utente apre o modifica quello specifico elemento.
-	interface ListEntry {
-		item: VaultItem;
-		title: string;
-		type: 'text' | 'file';
-		/** true se la decifratura per questa riga è fallita (chiave/versione/AAD non combacia). */
-		broken: boolean;
-	}
-
+	// Stesso approccio del vault personale (routes/vault/personale/+page.svelte): ricerca,
+	// cartelle/sottocartelle, tag, vista lista/griglia — stessa logica condivisa
+	// (#lib/vault/browse.ts, #lib/vault/folders.ts), stessi componenti (vault-toolbar,
+	// browse-entry, folder-dialog, item-view-dialog). Una riga della lista porta SOLO
+	// titolo/tipo/cartella/tag in chiaro (decifrati una volta al caricamento,
+	// sequenzialmente — mai in parallelo, e mai il resto del contenuto); il contenuto
+	// completo si decifra di nuovo solo quando l'utente apre o modifica quello specifico
+	// elemento.
 	let entries = $state<ListEntry[]>([]);
+	/** L'elemento "registro" nascosto che contiene l'albero delle cartelle, se esiste già. */
+	let registryItem = $state<VaultItem | null>(null);
+	let folderTree = $state<FolderNode[]>([]);
 	let loading = $state(false);
 	let loadError = $state<string | null>(null);
 
+	let currentFolderId = $state<string | null>(vaultViewPrefs.companyLastFolderId);
+	let search = $state('');
+	let selectedTags = new SvelteSet<string>();
+	let viewMode = $state(vaultViewPrefs.companyViewMode);
+
+	$effect(() => {
+		vaultViewPrefs.setCompanyViewMode(viewMode);
+	});
+	$effect(() => {
+		vaultViewPrefs.setCompanyLastFolderId(currentFolderId);
+	});
+
+	const allTags = $derived(unionOfTags(entries));
+	const breadcrumb = $derived(folderPath(folderTree, currentFolderId));
+	const browsed = $derived(
+		browse({ entries, tree: folderTree, currentFolderId, query: search, selectedTags })
+	);
+
 	let formOpen = $state(false);
 	let formMode = $state<'create' | 'edit'>('create');
-	let formInitial = $state<VaultItemContent | undefined>(undefined);
+	let formInitial = $state<EditableItemContent | undefined>(undefined);
 	let formBusy = $state(false);
 	let formError = $state<string | null>(null);
 	let editingItem = $state<VaultItem | null>(null);
 
 	let viewOpen = $state(false);
 	let viewTitle = $state('');
-	let viewContent = $state<VaultItemContent | null>(null);
+	let viewPathLabel = $state<string | undefined>(undefined);
+	let viewContent = $state<EditableItemContent | null>(null);
 	let viewFileUrl = $state<string | null>(null);
 	let viewError = $state<string | null>(null);
 
@@ -191,6 +222,20 @@
 	let deleteTarget = $state<VaultItem | null>(null);
 	let deleteBusy = $state(false);
 	let deleteError = $state<string | null>(null);
+
+	let folderDialogOpen = $state(false);
+	let folderDialogMode = $state<'create' | 'rename'>('create');
+	let folderDialogInitialName = $state('');
+	let folderDialogInitialParentId = $state<string | null>(null);
+	let folderDialogParentOptions = $state<ParentOption[]>([]);
+	let folderDialogBusy = $state(false);
+	let folderDialogError = $state<string | null>(null);
+	let folderDialogTarget = $state<FolderNode | null>(null);
+
+	let deleteFolderOpen = $state(false);
+	let deleteFolderTarget = $state<FolderNode | null>(null);
+	let deleteFolderBusy = $state(false);
+	let deleteFolderError = $state<string | null>(null);
 
 	function itemContext(item: Pick<VaultItem, 'vaultId' | 'id' | 'keyVersion'>): ItemContext {
 		return { vaultId: item.vaultId, itemId: item.id, keyVersion: item.keyVersion };
@@ -201,28 +246,100 @@
 		return decodeItemContent(pt);
 	}
 
+	/** Come decryptFull, ma per un elemento che per costruzione non è mai il registro cartelle. */
+	async function decryptEditable(item: VaultItem): Promise<EditableItemContent> {
+		const content = await decryptFull(item);
+		if (content.t === 'folders') {
+			throw new Error('elemento inatteso: registro cartelle');
+		}
+		return content;
+	}
+
 	async function load() {
 		loading = true;
 		loadError = null;
 		try {
 			const items = await listItems(BASE);
 			const out: ListEntry[] = [];
+			let foundRegistry: VaultItem | null = null;
+			let foundTree: FolderNode[] = [];
 			for (const item of items) {
 				try {
 					const content = await decryptFull(item);
-					out.push({ item, title: content.title, type: content.t, broken: false });
+					if (content.t === 'folders') {
+						foundRegistry = item;
+						foundTree = content.tree;
+						continue;
+					}
+					out.push({
+						item,
+						title: content.title,
+						type: content.t,
+						folderId: content.folderId ?? null,
+						tags: content.tags ?? [],
+						broken: false
+					});
 				} catch (err) {
 					console.error('vault aziendale: decifratura elemento fallita per la lista', item.id, err);
-					out.push({ item, title: '(elemento illeggibile)', type: 'text', broken: true });
+					out.push({ item, title: '(elemento illeggibile)', type: 'text', folderId: null, tags: [], broken: true });
 				}
 			}
 			entries = out;
+			registryItem = foundRegistry;
+			folderTree = sanitizeFolderTree(foundTree);
+
+			if (currentFolderId !== null && !folderTree.some((n) => n.id === currentFolderId)) {
+				currentFolderId = null;
+			}
 		} catch (err) {
 			console.error('vault aziendale: caricamento elementi fallito', err);
 			loadError = 'Non è stato possibile caricare gli elementi del vault aziendale.';
 		} finally {
 			loading = false;
 		}
+	}
+
+	// Persiste l'albero cartelle (crea il registro al volo se non esiste ancora). Non
+	// ricarica da solo: i chiamanti fanno `await load()` una volta sola a fine operazione.
+	// Stessa logica del vault personale (routes/vault/personale/+page.svelte), qui con
+	// companyVaultKey/vaultId/keyVersion aziendali.
+	async function saveFolderTree(tree: FolderNode[]) {
+		if (vaultId === null || keyVersion === null) {
+			throw new Error('vault non ancora pronto');
+		}
+		const bytes = encodeItemContent({ t: 'folders', tree });
+		if (registryItem === null) {
+			// Mitigazione della corsa rarissima descritta in D34 (.plan/DECISIONS.md): qui
+			// ancora più pertinente che nel personale, essendo un vault condiviso da più
+			// persone — rileggiamo l'elenco ADESSO prima di creare un secondo registro.
+			const fresh = await listItems(BASE);
+			for (const item of fresh) {
+				try {
+					const content = await decryptFull(item);
+					if (content.t === 'folders') {
+						registryItem = item;
+						break;
+					}
+				} catch {
+					// elemento illeggibile: non è comunque il registro, si continua.
+				}
+			}
+		}
+		if (registryItem !== null) {
+			const ciphertext = await encryptItem(bytes, vaultKeys.companyVaultKey!, itemContext(registryItem));
+			await updateItem(BASE, registryItem.id, keyVersion, ciphertext);
+			return;
+		}
+		const vid = vaultId;
+		const kv = keyVersion;
+		const created = await createItemWithRealId(BASE, kv, (itemId) =>
+			encryptItem(bytes, vaultKeys.companyVaultKey!, { vaultId: vid, itemId, keyVersion: kv })
+		);
+		registryItem = created;
+	}
+
+	function navigateFolder(id: string | null) {
+		currentFolderId = id;
 	}
 
 	function openCreate() {
@@ -236,7 +353,7 @@
 	async function openEdit(entry: ListEntry) {
 		formError = null;
 		try {
-			const content = await decryptFull(entry.item);
+			const content = await decryptEditable(entry.item);
 			formMode = 'edit';
 			formInitial = content;
 			editingItem = entry.item;
@@ -247,7 +364,7 @@
 		}
 	}
 
-	async function openView(entry: ListEntry) {
+	async function openView(entry: ListEntry, pathLabel?: string) {
 		viewError = null;
 		viewContent = null;
 		if (viewFileUrl) {
@@ -256,8 +373,9 @@
 		}
 		viewOpen = true;
 		viewTitle = entry.title;
+		viewPathLabel = pathLabel;
 		try {
-			const content = await decryptFull(entry.item);
+			const content = await decryptEditable(entry.item);
 			viewContent = content;
 			if (content.t === 'file') {
 				const bytes = b64urlDecode(content.d);
@@ -279,39 +397,28 @@
 		}
 	}
 
-	async function submitForm(content: VaultItemContent) {
+	async function submitForm(content: EditableItemContent) {
 		if (vaultId === null || keyVersion === null) {
 			formError = 'Il vault non è ancora pronto. Riprova più tardi.';
 			return;
 		}
 		formBusy = true;
 		formError = null;
+		// Copiati in const: vedi il commento gemello in routes/vault/personale/+page.svelte
+		// (la closure passata a createItemWithRealId non conserva il restringimento
+		// "non null" fatto sopra su variabili $state reassegnabili).
+		const vid = vaultId;
+		const kv = keyVersion;
 		try {
 			const bytes = encodeItemContent(content);
 
 			if (editingItem === null) {
-				// PROBLEMA: l'AAD di un elemento lega il ciphertext al suo item_id esatto
-				// (VAULT_FORMAT.md), ma l'id lo assegna SOLO il server alla creazione — non
-				// possiamo conoscerlo prima di cifrare. Soluzione (stessa del vault
-				// personale): cifriamo con un id "placeholder" generato qui per poter
-				// chiamare createItem — il server non guarda dentro il ciphertext, per lui
-				// è un blob opaco — poi, appena arriva l'id VERO nella risposta, ricifriamo
-				// immediatamente con quello e correggiamo con una updateItem.
-				const placeholderId = crypto.randomUUID();
-				const placeholderCiphertext = await encryptItem(bytes, vaultKeys.companyVaultKey!, {
-					vaultId,
-					itemId: placeholderId,
-					keyVersion
-				});
-				const created = await createItem(BASE, keyVersion, placeholderCiphertext);
-				if (created.id !== placeholderId) {
-					const realCiphertext = await encryptItem(bytes, vaultKeys.companyVaultKey!, {
-						vaultId,
-						itemId: created.id,
-						keyVersion
-					});
-					await updateItem(BASE, created.id, keyVersion, realCiphertext);
-				}
+				// Vedi createItemWithRealId in #lib/api/vault-shared.ts per la spiegazione
+				// completa della danza placeholder-id (l'AAD lega il ciphertext all'id reale
+				// dell'elemento, assegnato solo dal server alla creazione).
+				await createItemWithRealId(BASE, kv, (itemId) =>
+					encryptItem(bytes, vaultKeys.companyVaultKey!, { vaultId: vid, itemId, keyVersion: kv })
+				);
 			} else {
 				const ciphertext = await encryptItem(bytes, vaultKeys.companyVaultKey!, {
 					vaultId,
@@ -351,6 +458,110 @@
 			deleteError = "Non è stato possibile eliminare l'elemento. Riprova più tardi.";
 		} finally {
 			deleteBusy = false;
+		}
+	}
+
+	function folderOptionsExcluding(excludeId: string | null): ParentOption[] {
+		const excluded = excludeId === null ? new Set<string>() : descendantIds(folderTree, excludeId);
+		return [
+			{ id: null, label: 'Tutti (livello superiore)' },
+			...folderTree
+				.filter((n) => n.id !== excludeId && !excluded.has(n.id))
+				.map((n) => ({ id: n.id, label: '— '.repeat(folderPath(folderTree, n.parentId).length) + n.name }))
+		];
+	}
+
+	function openNewFolder() {
+		folderDialogMode = 'create';
+		folderDialogTarget = null;
+		folderDialogInitialName = '';
+		folderDialogInitialParentId = currentFolderId;
+		folderDialogParentOptions = folderOptionsExcluding(null);
+		folderDialogError = null;
+		folderDialogOpen = true;
+	}
+
+	function openRenameFolder(node: FolderNode) {
+		folderDialogMode = 'rename';
+		folderDialogTarget = node;
+		folderDialogInitialName = node.name;
+		folderDialogInitialParentId = node.parentId;
+		folderDialogParentOptions = folderOptionsExcluding(node.id);
+		folderDialogError = null;
+		folderDialogOpen = true;
+	}
+
+	async function submitFolder(name: string, parentId: string | null) {
+		folderDialogBusy = true;
+		folderDialogError = null;
+		try {
+			let tree: FolderNode[];
+			if (folderDialogMode === 'create') {
+				tree = createFolder(folderTree, name, parentId);
+			} else {
+				const target = folderDialogTarget!;
+				tree = renameFolder(folderTree, target.id, name);
+				if (parentId !== target.parentId) {
+					tree = moveFolder(tree, target.id, parentId);
+				}
+			}
+			await saveFolderTree(tree);
+			folderDialogOpen = false;
+			await load();
+		} catch (err) {
+			if (err instanceof FolderCycleError) {
+				folderDialogError = err.message;
+			} else {
+				console.error('vault aziendale: salvataggio cartella fallito', err);
+				folderDialogError = 'Non è stato possibile salvare la cartella. Riprova più tardi.';
+			}
+		} finally {
+			folderDialogBusy = false;
+		}
+	}
+
+	function askDeleteFolder(node: FolderNode) {
+		deleteFolderTarget = node;
+		deleteFolderError = null;
+		deleteFolderOpen = true;
+	}
+
+	const deleteFolderCounts = $derived(
+		deleteFolderTarget
+			? {
+					items: entries.filter((e) => e.folderId === deleteFolderTarget!.id).length,
+					subfolders: folderTree.filter((n) => n.parentId === deleteFolderTarget!.id).length
+				}
+			: { items: 0, subfolders: 0 }
+	);
+
+	async function confirmDeleteFolder() {
+		const target = deleteFolderTarget;
+		if (!target || vaultId === null || keyVersion === null) return;
+		deleteFolderBusy = true;
+		deleteFolderError = null;
+		try {
+			const affected = entries.filter((e) => e.folderId === target.id);
+			const { tree, newParentId } = deleteFolderFlattenUp(folderTree, target.id);
+
+			for (const entry of affected) {
+				const content = await decryptEditable(entry.item);
+				const updated = { ...content, folderId: newParentId ?? undefined };
+				const bytes = encodeItemContent(updated);
+				const ciphertext = await encryptItem(bytes, vaultKeys.companyVaultKey!, itemContext(entry.item));
+				await updateItem(BASE, entry.item.id, entry.item.keyVersion, ciphertext);
+			}
+
+			await saveFolderTree(tree);
+			if (currentFolderId === target.id) currentFolderId = newParentId;
+			deleteFolderOpen = false;
+			deleteFolderTarget = null;
+			await load();
+		} catch (err) {
+			console.error('vault aziendale: eliminazione cartella fallita', err);
+			deleteFolderError = 'Non è stato possibile eliminare la cartella. Riprova più tardi.';
+		} finally {
+			deleteFolderBusy = false;
 		}
 	}
 
@@ -648,7 +859,17 @@
 							</Button>
 						</Card.Action>
 					</Card.Header>
-					<Card.Content>
+					<Card.Content class="flex flex-col gap-4">
+						<VaultToolbar
+							bind:search
+							bind:viewMode
+							{allTags}
+							{selectedTags}
+							{breadcrumb}
+							onNavigate={navigateFolder}
+							onNewFolder={openNewFolder}
+						/>
+
 						{#if loadError}
 							<Alert variant="destructive"><AlertDescription>{loadError}</AlertDescription></Alert>
 						{:else if loading}
@@ -656,45 +877,46 @@
 								<LoaderCircleIcon class="size-4 animate-spin" />
 								Caricamento in corso…
 							</div>
-						{:else if entries.length === 0}
+						{:else if browsed.length === 0}
 							<p class="text-muted-foreground py-8 text-center text-sm">
-								Non c'è ancora nulla di condiviso. Usa "Nuovo elemento" per iniziare.
+								{#if search.trim() !== ''}
+									Nessun risultato per questa ricerca.
+								{:else if currentFolderId !== null}
+									Questa cartella è vuota.
+								{:else}
+									Non c'è ancora nulla di condiviso. Usa "Nuovo elemento" per iniziare.
+								{/if}
 							</p>
-						{:else}
+						{:else if viewMode === 'list'}
 							<ul class="flex flex-col divide-y divide-border">
-								{#each entries as entry (entry.item.id)}
-									<li class="flex items-center gap-3 py-3">
-										{#if entry.type === 'file'}
-											<FileIcon class="text-muted-foreground size-4 shrink-0" />
-										{:else}
-											<FileTextIcon class="text-muted-foreground size-4 shrink-0" />
-										{/if}
-										<button
-											type="button"
-											class="min-w-0 flex-1 truncate text-left text-sm hover:underline disabled:no-underline disabled:cursor-default"
-											disabled={entry.broken}
-											onclick={() => openView(entry)}
-										>
-											{entry.title}
-										</button>
-										<div class="flex shrink-0 gap-1">
-											<Button
-												variant="ghost"
-												size="icon-sm"
-												disabled={entry.broken}
-												onclick={() => openEdit(entry)}
-											>
-												<PencilIcon />
-												<span class="sr-only">Modifica</span>
-											</Button>
-											<Button variant="ghost" size="icon-sm" onclick={() => askDelete(entry)}>
-												<TrashIcon />
-												<span class="sr-only">Elimina</span>
-											</Button>
-										</div>
-									</li>
+								{#each browsed as entry (entry.kind === 'folder' ? entry.node.id : entry.entry.item.id)}
+									<BrowseEntry
+										mode="list"
+										{entry}
+										onOpenItem={(e) => openView(e, entry.kind === 'item' ? entry.pathLabel : undefined)}
+										onNavigateFolder={navigateFolder}
+										onEditItem={openEdit}
+										onDeleteItem={askDelete}
+										onRenameFolder={openRenameFolder}
+										onDeleteFolder={askDeleteFolder}
+									/>
 								{/each}
 							</ul>
+						{:else}
+							<div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
+								{#each browsed as entry (entry.kind === 'folder' ? entry.node.id : entry.entry.item.id)}
+									<BrowseEntry
+										mode="grid"
+										{entry}
+										onOpenItem={(e) => openView(e, entry.kind === 'item' ? entry.pathLabel : undefined)}
+										onNavigateFolder={navigateFolder}
+										onEditItem={openEdit}
+										onDeleteItem={askDelete}
+										onRenameFolder={openRenameFolder}
+										onDeleteFolder={askDeleteFolder}
+									/>
+								{/each}
+							</div>
 						{/if}
 					</Card.Content>
 				</Card.Root>
@@ -900,6 +1122,8 @@
 	bind:open={formOpen}
 	mode={formMode}
 	initial={formInitial}
+	folders={folderTree}
+	{currentFolderId}
 	busy={formBusy}
 	errorMessage={formError}
 	onSubmit={submitForm}
@@ -911,38 +1135,39 @@
 	title="Eliminare questo elemento?"
 	description="L'operazione non può essere annullata."
 	busy={deleteBusy}
+	errorMessage={deleteError}
 	onConfirm={confirmDelete}
 	onCancel={() => (deleteOpen = false)}
 />
 
-<Dialog.Root
+<FolderDialog
+	bind:open={folderDialogOpen}
+	mode={folderDialogMode}
+	initialName={folderDialogInitialName}
+	initialParentId={folderDialogInitialParentId}
+	parentOptions={folderDialogParentOptions}
+	busy={folderDialogBusy}
+	errorMessage={folderDialogError}
+	onSubmit={submitFolder}
+	onCancel={() => (folderDialogOpen = false)}
+/>
+
+<ConfirmDialog
+	bind:open={deleteFolderOpen}
+	title={`Eliminare "${deleteFolderTarget?.name}"?`}
+	description={`${deleteFolderCounts.items} elementi e ${deleteFolderCounts.subfolders} sottocartelle verranno spostati nella cartella superiore. Nulla viene cancellato, solo la cartella in sé scompare.`}
+	busy={deleteFolderBusy}
+	errorMessage={deleteFolderError}
+	onConfirm={confirmDeleteFolder}
+	onCancel={() => (deleteFolderOpen = false)}
+/>
+
+<ItemViewDialog
 	bind:open={viewOpen}
-	onOpenChange={(o) => {
-		if (!o) closeView();
-	}}
->
-	<Dialog.Content>
-		<Dialog.Header>
-			<Dialog.Title>{viewTitle}</Dialog.Title>
-		</Dialog.Header>
-		{#if viewError}
-			<Alert variant="destructive"><AlertDescription>{viewError}</AlertDescription></Alert>
-		{:else if viewContent === null}
-			<div class="flex items-center justify-center gap-2 py-6 text-sm text-muted-foreground">
-				<LoaderCircleIcon class="size-4 animate-spin" />
-				Decifratura in corso…
-			</div>
-		{:else if viewContent.t === 'text'}
-			<pre class="bg-muted max-h-96 overflow-auto rounded-md p-3 text-sm whitespace-pre-wrap">{viewContent.d}</pre>
-		{:else if viewFileUrl}
-			<p class="text-sm">
-				<a href={viewFileUrl} download={viewContent.n} class="text-primary underline underline-offset-4">
-					Scarica {viewContent.n}
-				</a>
-			</p>
-		{/if}
-		<Dialog.Footer>
-			<Button variant="outline" onclick={closeView}>Chiudi</Button>
-		</Dialog.Footer>
-	</Dialog.Content>
-</Dialog.Root>
+	title={viewTitle}
+	content={viewContent}
+	fileUrl={viewFileUrl}
+	error={viewError}
+	pathLabel={viewPathLabel}
+	onClose={closeView}
+/>

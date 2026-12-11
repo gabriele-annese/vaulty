@@ -124,3 +124,99 @@ condivisi e un bug di logout già riscontrato in locale.
 - Verifica rieseguita dopo entrambe le modifiche: `go build`/`go vet`/`gofmt -l`/
   `go test -race -count=1 ./...` (con Postgres reale) e `npm test`/`npm run check`/
   `npm run e2e` tutti verdi.
+
+## 2026-12-11 — Restyling controlli + ricerca/cartelle/tag/vista nei vault (D34)
+
+- Richiesta dell'utente: restyling del selettore Testo/File e dei pulsanti-scadenza/switch
+  "distruggi dopo la prima lettura" in `/condividi` (segnalati esteticamente brutti),
+  pulsante copia-negli-appunti mancante nella vista di un elemento decifrato, e quattro
+  funzionalità nuove nei vault (personale e aziendale): ricerca, cartelle/sottocartelle,
+  tag, vista lista/griglia "stile app da desktop". Pianificata con un ciclo
+  esplorazione(2 agenti)→design(1 agente Plan)→revisione propria→piano scritto, poi
+  implementata in autonomia per fasi (fondamenta condivise → tre tracce indipendenti:
+  vault personale, vault aziendale, item-form+condividi).
+- **Decisione architetturale centrale (D34)**: tutto client-side, zero cambi a
+  backend/API/involucro crittografico — confermato che `vault_items` non ha alcuna colonna
+  in chiaro e che `VAULT_FORMAT.md` delega già lo schema applicativo al frontend. Cartelle
+  = un elemento "registro" nascosto per vault (mai un concetto lato server); tag = campo
+  diretto sull'elemento; ricerca sempre globale (non limitata alla cartella corrente);
+  eliminare una cartella non vuota la "appiattisce verso l'alto" (nessuna cancellazione a
+  cascata, confermato con l'utente). Nessun nuovo componente shadcn-svelte con overlay
+  posizionato (Popover/Select/DropdownMenu), per non introdurre la prima superficie CSP di
+  quel tipo in questo progetto — usato invece un `SegmentedControl` generico, `<select>`
+  nativo stilizzato, un input a chip per i tag.
+- Nuovi file: `#lib/vault/folders.ts`/`browse.ts` (+test), `#lib/state/vault-view-prefs.svelte.ts`
+  (+test), `#lib/components/segmented-control.svelte`, `#lib/components/vault/{item-view-dialog,
+  vault-toolbar,folder-dialog,browse-entry}.svelte`. Estratto anche il dialogo di
+  visualizzazione (duplicato byte-per-byte tra personale/aziendale), necessario comunque per
+  non duplicare la nuova logica "copia". Modificati `vault-shared.ts` (nuovi tipi
+  `FolderNode`/variante `folders`, `createItemWithRealId` generalizzato dalla danza
+  placeholder-id esistente), `item-form.svelte`, `condividi/+page.svelte`,
+  `vault/{personale,aziendale}/+page.svelte`.
+- **Verifica manuale end-to-end in un browser reale** (per il principio già consolidato in
+  questo progetto — `docs/DEBUG.md` — che CSP/routing vanno verificati contro un server
+  vero, non solo `vite dev`): avviato `deploy/compose.dev.yml` da zero, `make frontend` +
+  `make run`, login reale come bob su Keycloak. Confermato funzionante con cifratura reale:
+  creazione/navigazione/rinomina/eliminazione-con-appiattimento di cartelle, tag, ricerca
+  globale con percorso cartella nei risultati, vista lista/griglia con persistenza
+  indipendente per vault, copia negli appunti con toast — sia nel vault personale sia (dopo
+  aver scoperto e aggirato D35, solo per questa sessione di test, senza toccare codice) in
+  quello aziendale.
+- **Scoperto durante questa verifica, NON introdotto da questo lavoro, NON corretto qui
+  (fuori perimetro, area security-sensitive)**: nessun percorso di codice applicativo
+  chiama mai `AddLogicalMember` — il vault aziendale non è attivabile da nessun utente, nemmeno
+  il primissimo, su un database davvero vuoto. Dettagli completi, impatto e opzioni di
+  design in D35 (`.plan/DECISIONS.md`). Segnalato esplicitamente all'utente.
+- `.plan/DECISIONS.md` D34 (la feature) e D35 (il finding), `docs/VAULT_FORMAT.md`
+  aggiornato con una nota sulla crescita dello schema applicativo.
+- Verifica finale: `go build`/`go vet`/`gofmt -l`/`go test -race -count=1 ./...` (Postgres
+  reale) e `npm test`/`npm run check`/`npm run e2e` (8 scenari) tutti verdi.
+
+## 2026-12-11 (seconda voce) — Bug riportato dall'utente: niente è creabile subito dopo la passphrase (D36)
+
+- L'utente ha riportato, dopo aver provato il lavoro precedente: "appena creo la passphrase
+  per accedere al vault non mi fa creare nulla né cartelle né secrets... se refresho la
+  pagina e accedo con la passphrase nuovamente al vault funziona tutto perfettamente".
+- Diagnosticato leggendo `routes/vault/+layout.svelte` (file non toccato dal lavoro
+  precedente, D34): corsa tra il gate di sblocco e la pagina del vault personale appena
+  montata — `vaultKeys.isUnlocked` diventava vero PRIMA che il bootstrap della chiave del
+  vault personale (`ensurePersonalVaultKey`, con la sua `PUT /api/vault/personal/key`)
+  fosse completato, permettendo alla `GET /api/vault/personal` della pagina di vincere la
+  corsa e mettere in cache `key_version=0` per sempre. Dettaglio completo in D36
+  (`.plan/DECISIONS.md`).
+- **Corretto**: spostata l'assegnazione di `vaultKeys.identityPrivateKey`/`identityPublicKey`
+  a DOPO `await ensurePersonalVaultKey(...)`, in `submitCreate` e `submitUnlock`.
+  `ensurePersonalVaultKey` prende già le chiavi come parametri, quindi non dipendeva da
+  quell'assegnazione precoce — nessun altro comportamento cambiato.
+- **Verificato dal vivo riproducendo esattamente lo scenario riportato**: stack
+  `deploy/compose.dev.yml` ricreato da zero, utente mai esistito prima (alice), creata la
+  passphrase e, SENZA alcun refresh, creato con successo sia un elemento sia una cartella
+  al primo tentativo.
+- `.plan/DECISIONS.md` D36, `docs/DEBUG.md` (nuova voce per riconoscere il sintomo se
+  ricompare). Verifica finale: `go build`/`go vet`/`gofmt -l` e `npm test`/`npm run check`/
+  `npm run e2e` (8 scenari) tutti verdi.
+
+## 2026-12-11 (terza voce) — Nuovo tipo di elemento "Credenziale" (D37)
+
+- Richiesta dell'utente: una sezione opzionale per i segreti con nome utente/password/URL
+  di un sito, "stile grafico di Xpasskey" (app non identificata con certezza — presa una
+  direzione generica "da gestore di password" già diffusa nel settore, segnalato
+  esplicitamente all'utente).
+- Stesso modello architetturale di D34: nessuna feature a parte, una terza variante di
+  `VaultItemContent` (`{t:'credential', title, username, password, url, folderId?, tags?}`)
+  — stessa cifratura dell'intero vault, nessuna cifratura doppia sulla password, nessun
+  cambio di backend/API/involucro crittografico (`vi1.` invariato). Solo il titolo è
+  obbligatorio.
+- Modificati: `vault-shared.ts` (+test di round-trip/retrocompatibilità), `item-form.svelte`
+  (terza opzione nel `SegmentedControl`, campi nome utente/password-con-occhio/URL),
+  `item-view-dialog.svelte` (righe copiabili singolarmente, password mascherata a lunghezza
+  fissa finché non rivelata, URL come link esterno cliccabile), `browse-entry.svelte`
+  (icona a chiave dedicata in lista e griglia), `#lib/vault/browse.ts` (`ListEntry.type`
+  esteso).
+- Verificato dal vivo in un browser reale (stack `deploy/compose.dev.yml` fresco): creata
+  una credenziale reale (GitHub, nome utente+password+URL), verificata la decifratura in
+  visualizzazione (rivelazione password, copia dei tre campi, link cliccabile), la
+  precompilazione corretta in modifica, e l'icona dedicata sia in lista sia in griglia.
+- `.plan/DECISIONS.md` D37, `docs/VAULT_FORMAT.md` aggiornato. Verifica finale: `go build`/
+  `go vet`/`gofmt -l`/`go test -race -count=1 ./...` (Postgres reale) e `npm test`/
+  `npm run check`/`npm run e2e` (8 scenari) tutti verdi.

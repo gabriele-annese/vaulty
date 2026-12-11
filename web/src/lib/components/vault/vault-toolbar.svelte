@@ -1,0 +1,138 @@
+<script lang="ts">
+	// Barra sopra l'elenco di un vault: ricerca, navigazione a briciole di pane (sostituita
+	// da "Risultati per «query»" durante la ricerca), cambio vista lista/griglia, nuova
+	// cartella, e — solo se esistono tag noti — i chip di filtro. Componente di sola
+	// presentazione: tutta la logica di filtro vive in #lib/vault/browse.ts, qui si prende
+	// solo in input lo stato già calcolato dalla pagina chiamante.
+	import { Input } from '#lib/components/ui/input/index.ts';
+	import { Button } from '#lib/components/ui/button/index.ts';
+	import { badgeVariants } from '#lib/components/ui/badge/index.ts';
+	import SegmentedControl, { type SegmentedOption } from '#lib/components/segmented-control.svelte';
+	import SearchIcon from '@lucide/svelte/icons/search';
+	import XIcon from '@lucide/svelte/icons/x';
+	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
+	import FolderPlusIcon from '@lucide/svelte/icons/folder-plus';
+	import ListIcon from '@lucide/svelte/icons/list';
+	import LayoutGridIcon from '@lucide/svelte/icons/layout-grid';
+	import type { FolderNode } from '#lib/api/vault-shared.ts';
+	import type { VaultViewMode } from '#lib/state/vault-view-prefs.svelte.ts';
+
+	interface Props {
+		search: string;
+		viewMode: VaultViewMode;
+		allTags: string[];
+		/**
+		 * Mutato DIRETTAMENTE qui (.add/.delete), non riassegnato — per questo deve essere
+		 * un'istanza di `SvelteSet` (da "svelte/reactivity"), non un `Set` nativo dentro
+		 * `$state(new Set())`: un Proxy di $state attorno a un Set nativo non rende
+		 * reattive le chiamate ai suoi metodi (limite noto di Svelte 5 sui tipi
+		 * built-in — SvelteSet esiste proprio per questo).
+		 */
+		selectedTags: Set<string>;
+		/** Dalla radice alla cartella corrente (esclusa la radice stessa, che non ha un FolderNode). */
+		breadcrumb: FolderNode[];
+		onNavigate: (folderId: string | null) => void;
+		onNewFolder: () => void;
+	}
+
+	let {
+		search = $bindable(),
+		viewMode = $bindable(),
+		allTags,
+		selectedTags,
+		breadcrumb,
+		onNavigate,
+		onNewFolder
+	}: Props = $props();
+
+	const searching = $derived(search.trim() !== '');
+
+	const viewOptions: SegmentedOption<VaultViewMode>[] = [
+		{ value: 'list', label: 'Lista', icon: ListIcon },
+		{ value: 'grid', label: 'Griglia', icon: LayoutGridIcon }
+	];
+
+	function toggleTag(tag: string) {
+		if (selectedTags.has(tag)) selectedTags.delete(tag);
+		else selectedTags.add(tag);
+	}
+</script>
+
+<div class="flex flex-col gap-3">
+	<div class="relative">
+		<SearchIcon class="text-muted-foreground pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2" />
+		<Input bind:value={search} placeholder="Cerca per titolo, tag o cartella…" class="pl-8 pr-8" />
+		{#if search !== ''}
+			<button
+				type="button"
+				aria-label="Pulisci la ricerca"
+				class="text-muted-foreground hover:text-foreground absolute right-2.5 top-1/2 -translate-y-1/2"
+				onclick={() => (search = '')}
+			>
+				<XIcon class="size-4" />
+			</button>
+		{/if}
+	</div>
+
+	<div class="flex items-center justify-between gap-2">
+		{#if searching}
+			<p class="text-muted-foreground min-w-0 truncate text-sm">
+				Risultati per «{search.trim()}»
+			</p>
+		{:else}
+			<nav aria-label="Percorso cartelle" class="flex min-w-0 items-center gap-1 overflow-x-auto text-sm">
+				<button
+					type="button"
+					class="text-muted-foreground hover:text-foreground shrink-0 hover:underline"
+					onclick={() => onNavigate(null)}
+				>
+					Tutti
+				</button>
+				{#each breadcrumb as node, i (node.id)}
+					<ChevronRightIcon class="text-muted-foreground size-3.5 shrink-0" />
+					{#if i === breadcrumb.length - 1}
+						<span class="shrink-0 font-medium">{node.name}</span>
+					{:else}
+						<button
+							type="button"
+							class="text-muted-foreground hover:text-foreground shrink-0 hover:underline"
+							onclick={() => onNavigate(node.id)}
+						>
+							{node.name}
+						</button>
+					{/if}
+				{/each}
+			</nav>
+		{/if}
+
+		<div class="flex shrink-0 items-center gap-2">
+			<Button
+				type="button"
+				variant="ghost"
+				size="sm"
+				disabled={searching}
+				onclick={onNewFolder}
+			>
+				<FolderPlusIcon />
+				Nuova cartella
+			</Button>
+			<SegmentedControl options={viewOptions} bind:value={viewMode} ariaLabel="Modalità di visualizzazione" />
+		</div>
+	</div>
+
+	{#if allTags.length > 0}
+		<div class="flex flex-wrap gap-1.5">
+			{#each allTags as tag (tag)}
+				{@const active = selectedTags.has(tag)}
+				<button
+					type="button"
+					aria-pressed={active}
+					class={badgeVariants({ variant: active ? 'default' : 'outline' })}
+					onclick={() => toggleTag(tag)}
+				>
+					{tag}
+				</button>
+			{/each}
+		</div>
+	{/if}
+</div>

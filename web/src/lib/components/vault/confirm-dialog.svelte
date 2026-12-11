@@ -7,6 +7,7 @@
 	// solo per comodità di posizione, non perché sia legato al vault concettualmente.
 	import * as Dialog from '#lib/components/ui/dialog/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
+	import { Alert, AlertDescription } from '#lib/components/ui/alert/index.ts';
 	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
 
 	interface Props {
@@ -15,6 +16,8 @@
 		description: string;
 		confirmLabel?: string;
 		busy?: boolean;
+		/** Mostrato dentro il dialogo (es. "operazione fallita, riprova") se l'ultimo tentativo è fallito. */
+		errorMessage?: string | null;
 		onConfirm: () => void;
 		onCancel: () => void;
 	}
@@ -25,6 +28,7 @@
 		description,
 		confirmLabel = 'Elimina',
 		busy = false,
+		errorMessage = null,
 		onConfirm,
 		onCancel
 	}: Props = $props();
@@ -36,6 +40,9 @@
 			<Dialog.Title>{title}</Dialog.Title>
 			<Dialog.Description>{description}</Dialog.Description>
 		</Dialog.Header>
+		{#if errorMessage}
+			<Alert variant="destructive"><AlertDescription>{errorMessage}</AlertDescription></Alert>
+		{/if}
 		<Dialog.Footer>
 			<Button variant="outline" onclick={onCancel} disabled={busy}>Annulla</Button>
 			<Button variant="destructive" onclick={onConfirm} disabled={busy}>

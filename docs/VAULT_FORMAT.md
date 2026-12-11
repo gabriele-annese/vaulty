@@ -140,6 +140,16 @@ campi (tipi di elemento oltre a testo semplice, es. credenziali con più campi) 
 della Fase 3 (frontend) e non è fissato in questo documento: qui si fissa solo l'involucro
 di cifratura, non il contenuto applicativo.
 
+Coerentemente con questo principio, lo schema applicativo è cresciuto dopo la Fase 3
+(D34, `.plan/DECISIONS.md`) con `folderId`/`tags` opzionali su un elemento testo/file e
+una nuova variante `{t:'folders', tree}` (il registro delle cartelle di un vault — un
+elemento come un altro per questo involucro, invisibile come concetto al server); e di
+nuovo con D37 (`{t:'credential', title, username, password, url}`, una voce stile
+gestore di password — nome utente/password/URL di un sito, cifrati insieme come un
+elemento qualunque, nessuna cifratura aggiuntiva sulla password): nessun cambio di
+versione (`vi1.` resta invariato) in nessuno dei due casi, perché quello che cambia è
+solo il JSON applicativo dentro l'involucro, mai l'involucro stesso.
+
 ## Rotazione della chiave di vault
 
 Quando un membro perde l'accesso al vault aziendale (rimosso dal gruppo `/azienda`), la

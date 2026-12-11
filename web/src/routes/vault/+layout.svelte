@@ -108,9 +108,22 @@
 			const { publicKey, privateKey } = await generateIdentityKeyPair();
 			const pk1 = await encryptPrivateKey(privateKey, newPassphrase);
 			await putIdentity(b64urlEncode(publicKey), pk1);
+			// BUG corretto qui (segnalato dall'utente: "appena creo la passphrase non
+			// riesco a creare nulla, dopo un refresh funziona"): vaultKeys.isUnlocked
+			// dipende SOLO da identityPrivateKey (vedi vault-keys.svelte.ts) — se lo
+			// impostassimo PRIMA di ensurePersonalVaultKey, {@render children()} monterebbe
+			// subito routes/vault/personale/+page.svelte, il cui onMount chiama GET
+			// /api/vault/personal in corsa con la PUT di bootstrap della chiave fatta qui
+			// sotto. Se quella GET vince la corsa, la pagina figlia mette in cache per
+			// sempre key_version=0 (letto una sola volta in onMount, mai più aggiornato),
+			// e ogni creazione fallisce silenziosamente finché non si ricarica la pagina.
+			// Impostando identityPrivateKey/PublicKey solo DOPO che ensurePersonalVaultKey
+			// è completamente risolta, la pagina figlia non monta finché la chiave del
+			// vault personale non esiste già lato server: la sua GET vede sempre la
+			// versione corretta, mai più la corsa.
+			await ensurePersonalVaultKey(privateKey, publicKey);
 			vaultKeys.identityPrivateKey = privateKey;
 			vaultKeys.identityPublicKey = publicKey;
-			await ensurePersonalVaultKey(privateKey, publicKey);
 			newPassphrase = '';
 			newPassphraseConfirm = '';
 		} catch (err) {
@@ -144,9 +157,12 @@
 				throw err;
 			}
 			const publicKey = b64urlDecode(identity.publicKey);
+			// Stesso ordine, stesso motivo del ramo "create" sopra: isUnlocked non deve
+			// diventare vero (montando le pagine figlie) prima che ensurePersonalVaultKey
+			// sia completamente risolta.
+			await ensurePersonalVaultKey(privateKey, publicKey);
 			vaultKeys.identityPrivateKey = privateKey;
 			vaultKeys.identityPublicKey = publicKey;
-			await ensurePersonalVaultKey(privateKey, publicKey);
 			unlockPassphrase = '';
 		} catch (err) {
 			console.error('gate del vault: sblocco fallito', err);

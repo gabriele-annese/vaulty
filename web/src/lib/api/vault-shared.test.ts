@@ -11,6 +11,7 @@ vi.mock('#lib/state/session.svelte.ts', () => ({
 import { session } from '#lib/state/session.svelte.ts';
 import {
 	createItem,
+	createItemWithRealId,
 	decodeItemContent,
 	deleteItem,
 	encodeItemContent,
@@ -30,7 +31,14 @@ function jsonResponse(body: unknown, status = 200): Response {
 describe('encodeItemContent / decodeItemContent', () => {
 	const vectors: VaultItemContent[] = [
 		{ t: 'text', title: 'Nota', d: 'ciao vault' },
-		{ t: 'file', title: 'Config', n: 'kubeconfig.yaml', m: 'application/x-yaml', d: 'YWJj' }
+		{ t: 'file', title: 'Config', n: 'kubeconfig.yaml', m: 'application/x-yaml', d: 'YWJj' },
+		{
+			t: 'credential',
+			title: 'Sito di prova',
+			username: 'mario.rossi',
+			password: 'S3gr3t0!',
+			url: 'https://example.com/login'
+		}
 	];
 
 	it.each(vectors)('round-trip per $t', (content) => {
@@ -54,6 +62,168 @@ describe('encodeItemContent / decodeItemContent', () => {
 
 	it('rifiuta un contenuto "text" senza i campi richiesti', () => {
 		expect(() => decodeItemContent(new TextEncoder().encode('{"t":"text"}'))).toThrow();
+	});
+
+	it('round-trip "credential" con username/password/url tutti vuoti (solo il titolo è obbligatorio)', () => {
+		const content: VaultItemContent = {
+			t: 'credential',
+			title: 'Solo titolo',
+			username: '',
+			password: '',
+			url: ''
+		};
+		const bytes = encodeItemContent(content);
+		expect(decodeItemContent(bytes)).toEqual(content);
+	});
+
+	it('rifiuta un contenuto "credential" senza i campi richiesti', () => {
+		expect(() =>
+			decodeItemContent(new TextEncoder().encode('{"t":"credential","title":"x"}'))
+		).toThrow();
+	});
+
+	it('round-trip con folderId/tags presenti', () => {
+		const content: VaultItemContent = {
+			t: 'text',
+			title: 'Nota',
+			d: 'ciao vault',
+			folderId: 'folder-1',
+			tags: ['lavoro', 'urgente']
+		};
+		const bytes = encodeItemContent(content);
+		expect(decodeItemContent(bytes)).toEqual(content);
+	});
+
+	it('round-trip del registro cartelle ("folders")', () => {
+		const content: VaultItemContent = {
+			t: 'folders',
+			tree: [
+				{ id: 'b', name: 'Clienti', parentId: 'a' },
+				{ id: 'a', name: 'Lavoro', parentId: null }
+			]
+		};
+		const bytes = encodeItemContent(content);
+		// L'ordine nel ciphertext è stabile (per id), ma decodeItemContent non deve
+		// imporre nessun ordine specifico al chiamante: toEqual su array NON ignora
+		// l'ordine, quindi confrontiamo come insieme.
+		const decoded = decodeItemContent(bytes);
+		expect(decoded.t).toBe('folders');
+		if (decoded.t === 'folders') {
+			expect(decoded.tree).toEqual(expect.arrayContaining(content.tree));
+			expect(decoded.tree).toHaveLength(content.tree.length);
+		}
+	});
+
+	it('non scrive mai folderId/tags quando assenti o vuoti (retrocompatibilità di dimensione/forma)', () => {
+		const bytes = encodeItemContent({ t: 'text', title: 'x', d: 'y', folderId: '', tags: [] });
+		expect(new TextDecoder().decode(bytes)).toBe('{"t":"text","title":"x","d":"y"}');
+	});
+
+	it('decodifica un elemento salvato PRIMA di folderId/tags (retrocompatibilità)', () => {
+		// Esattamente la forma scritta da questo codice prima di questa modifica: nessuna
+		// chiave folderId/tags nel JSON. Deve continuare a decodificare, con entrambi i
+		// campi undefined — questo è il test che protegge più direttamente gli elementi
+		// già salvati nel vault di un utente reale.
+		const legacy = '{"t":"text","title":"Vecchio elemento","d":"contenuto"}';
+		const decoded = decodeItemContent(new TextEncoder().encode(legacy));
+		expect(decoded).toEqual({ t: 'text', title: 'Vecchio elemento', d: 'contenuto' });
+		if (decoded.t === 'text') {
+			expect(decoded.folderId).toBeUndefined();
+			expect(decoded.tags).toBeUndefined();
+		}
+	});
+
+	it('rifiuta un folderId presente ma non stringa', () => {
+		expect(() =>
+			decodeItemContent(new TextEncoder().encode('{"t":"text","title":"x","d":"y","folderId":42}'))
+		).toThrow();
+	});
+
+	it('rifiuta un tags presente ma non array di stringhe', () => {
+		expect(() =>
+			decodeItemContent(
+				new TextEncoder().encode('{"t":"text","title":"x","d":"y","tags":["ok",1]}')
+			)
+		).toThrow();
+	});
+
+	it('rifiuta un registro "folders" con un nodo malformato', () => {
+		expect(() =>
+			decodeItemContent(
+				new TextEncoder().encode('{"t":"folders","tree":[{"id":"a","name":"x"}]}') // parentId mancante
+			)
+		).toThrow();
+	});
+});
+
+describe('createItemWithRealId', () => {
+	beforeEach(() => {
+		vi.stubGlobal('fetch', vi.fn());
+	});
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	it('se il server assegna lo stesso id del placeholder, non ri-cifra né aggiorna', async () => {
+		const encryptFor = vi.fn(async (itemId: string) => `vi1.enc-${itemId}`);
+		// L'id placeholder è generato da crypto.randomUUID() dentro createItemWithRealId,
+		// quindi non possiamo conoscerlo in anticipo per scrivere una risposta statica:
+		// questa implementazione rilegge il body appena ricevuto e rispecchia SEMPRE
+		// l'id placeholder usato davvero da questa chiamata — l'unico modo corretto di
+		// simulare "il server conferma lo stesso id" senza indovinare un UUID a mano.
+		vi.mocked(fetch).mockImplementation(async (_url, init) => {
+			const body = JSON.parse(init!.body as string) as { ciphertext: string };
+			const id = body.ciphertext.replace('vi1.enc-', '');
+			return jsonResponse(
+				{
+					id,
+					vault_id: 'vault-1',
+					key_version: 1,
+					ciphertext: body.ciphertext,
+					created_by: 'user-1',
+					created_at: '2026-01-01T00:00:00Z',
+					updated_at: '2026-01-01T00:00:00Z'
+				},
+				201
+			);
+		});
+
+		const result = await createItemWithRealId('/api/vault/personal', 1, encryptFor);
+		expect(encryptFor).toHaveBeenCalledTimes(1); // niente seconda cifratura
+		expect(result.id).toBe(encryptFor.mock.calls[0][0]);
+	});
+
+	it('se il server assegna un id diverso, ri-cifra con quello vero e chiama updateItem', async () => {
+		const encryptFor = vi.fn(async (itemId: string) => `vi1.enc-${itemId}`);
+		vi.mocked(fetch)
+			// createItem: il server risponde con un id DIVERSO dal placeholder, sempre.
+			.mockResolvedValueOnce(
+				jsonResponse(
+					{
+						id: 'server-assigned-id',
+						vault_id: 'vault-1',
+						key_version: 1,
+						ciphertext: 'vi1.enc-placeholder',
+						created_by: 'user-1',
+						created_at: '2026-01-01T00:00:00Z',
+						updated_at: '2026-01-01T00:00:00Z'
+					},
+					201
+				)
+			)
+			// updateItem: la seconda cifratura con l'id reale.
+			.mockResolvedValueOnce(jsonResponse({ status: 'ok' }));
+
+		const result = await createItemWithRealId('/api/vault/personal', 1, encryptFor);
+
+		expect(encryptFor).toHaveBeenCalledTimes(2); // placeholder + id reale
+		expect(encryptFor.mock.calls[1][0]).toBe('server-assigned-id');
+		expect(result.id).toBe('server-assigned-id');
+		expect(result.ciphertext).toBe('vi1.enc-server-assigned-id');
+
+		const [updateUrl, updateInit] = vi.mocked(fetch).mock.calls[1];
+		expect(updateUrl).toBe('/api/vault/personal/items/server-assigned-id');
+		expect(updateInit?.method).toBe('PATCH');
 	});
 });
 

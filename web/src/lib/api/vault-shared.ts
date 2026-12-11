@@ -24,10 +24,44 @@ export interface VaultItem {
 	updatedAt: string;
 }
 
-/** Contenuto applicativo in chiaro di un elemento, prima della cifratura/dopo la decifratura. */
+/**
+ * Un nodo dell'albero di cartelle di UN vault (personale o aziendale hanno ciascuno il
+ * proprio, non condiviso). `parentId: null` = cartella di primo livello (figlia della
+ * radice virtuale, che non è un FolderNode a sé). Vive dentro l'elemento "registro"
+ * nascosto (vedi VaultItemContent.t === 'folders' sotto) — mai sul server come concetto
+ * proprio: per lui è un elemento come un altro, solo ciphertext opaco.
+ */
+export interface FolderNode {
+	id: string;
+	name: string;
+	parentId: string | null;
+}
+
+/**
+ * Contenuto applicativo in chiaro di un elemento, prima della cifratura/dopo la decifratura.
+ * `folderId`/`tags` (D17 esteso): opzionali, assenti su ogni elemento salvato prima di questa
+ * aggiunta — decodeItemContent deve continuare a decodificarli con questi campi `undefined`,
+ * mai rompersi su un elemento vecchio. `t: 'folders'` è il registro cartelle del vault: un
+ * elemento come un altro per il server, ma nascosto dall'elenco normale lato client (vedi
+ * routes/vault/{personale,aziendale}). `t: 'credential'` (D37, .plan/DECISIONS.md): una
+ * voce stile "password manager" — nome utente/password/URL di un sito, tutti e tre
+ * opzionali a parte il titolo (si può salvare anche solo una password senza nome utente, o
+ * solo un URL) — cifrata esattamente come ogni altro elemento, nessuna cifratura doppia
+ * sulla password: l'intero oggetto JSON finisce dentro lo stesso involucro `vi1.`.
+ */
 export type VaultItemContent =
-	| { t: 'text'; title: string; d: string }
-	| { t: 'file'; title: string; n: string; m: string; d: string };
+	| { t: 'text'; title: string; d: string; folderId?: string; tags?: string[] }
+	| { t: 'file'; title: string; n: string; m: string; d: string; folderId?: string; tags?: string[] }
+	| {
+			t: 'credential';
+			title: string;
+			username: string;
+			password: string;
+			url: string;
+			folderId?: string;
+			tags?: string[];
+	  }
+	| { t: 'folders'; tree: FolderNode[] };
 
 // Messaggio generico mostrato all'utente in caso di errore (stesso principio di
 // #lib/api/secrets.go): i dettagli tecnici finiscono solo in console.
@@ -41,10 +75,34 @@ const GENERIC_ERROR = 'Non è stato possibile completare la richiesta. Riprova p
  * itemId, keyVersion) necessario per l'AAD.
  */
 export function encodeItemContent(content: VaultItemContent): Uint8Array {
+	if (content.t === 'folders') {
+		// Ordine stabile (per id): due salvataggi dello stesso albero non modificato
+		// producono lo stesso JSON, quindi lo stesso ciphertext a meno del nonce — niente
+		// di sensibile, solo evita diff di debug fuorvianti se mai si ispeziona la size.
+		const tree = [...content.tree].sort((a, b) => a.id.localeCompare(b.id));
+		return new TextEncoder().encode(JSON.stringify({ t: 'folders', tree }));
+	}
+	// folderId/tags: inclusi SOLO se effettivamente presenti e non vuoti — mai
+	// `tags:[]`/`folderId:""` scritti nel ciphertext, per restare bit-compatibili con un
+	// elemento che non li ha mai avuti (stesso JSON, stessa dimensione) quando l'utente
+	// non li usa.
+	const extra: { folderId?: string; tags?: string[] } = {};
+	if (content.folderId) extra.folderId = content.folderId;
+	if (content.tags && content.tags.length > 0) extra.tags = content.tags;
+
 	const obj =
 		content.t === 'text'
-			? { t: content.t, title: content.title, d: content.d }
-			: { t: content.t, title: content.title, n: content.n, m: content.m, d: content.d };
+			? { t: content.t, title: content.title, d: content.d, ...extra }
+			: content.t === 'file'
+				? { t: content.t, title: content.title, n: content.n, m: content.m, d: content.d, ...extra }
+				: {
+						t: content.t,
+						title: content.title,
+						username: content.username,
+						password: content.password,
+						url: content.url,
+						...extra
+					};
 	return new TextEncoder().encode(JSON.stringify(obj));
 }
 
@@ -56,6 +114,45 @@ export function encodeItemContent(content: VaultItemContent): Uint8Array {
  * che rispetti lo schema applicativo corrente (es. un vecchio formato, un bug di un client
  * diverso).
  */
+// isStringArray/optionalFolderTags: helper di validazione condivisi tra i due rami
+// text/file sotto — folderId/tags sono opzionali (assenti su ogni elemento salvato prima
+// di questa aggiunta), ma se PRESENTI devono avere il tipo giusto: un campo mal tipizzato
+// viene rifiutato con un errore, mai scartato in silenzio (stesso rigore del resto di
+// questa funzione — "autenticato da AES-GCM" non significa "conforme allo schema").
+function isStringArray(v: unknown): v is string[] {
+	return Array.isArray(v) && v.every((x) => typeof x === 'string');
+}
+
+function optionalFolderAndTags(
+	v: Record<string, unknown>
+): { folderId?: string; tags?: string[] } | null {
+	const out: { folderId?: string; tags?: string[] } = {};
+	if ('folderId' in v) {
+		if (typeof v.folderId !== 'string') return null;
+		out.folderId = v.folderId;
+	}
+	if ('tags' in v) {
+		if (!isStringArray(v.tags)) return null;
+		out.tags = v.tags;
+	}
+	return out;
+}
+
+function isFolderNodeArray(v: unknown): v is FolderNode[] {
+	return (
+		Array.isArray(v) &&
+		v.every(
+			(n) =>
+				n &&
+				typeof n === 'object' &&
+				typeof (n as Record<string, unknown>).id === 'string' &&
+				typeof (n as Record<string, unknown>).name === 'string' &&
+				((n as Record<string, unknown>).parentId === null ||
+					typeof (n as Record<string, unknown>).parentId === 'string')
+		)
+	);
+}
+
 export function decodeItemContent(bytes: Uint8Array): VaultItemContent {
 	let parsed: unknown;
 	try {
@@ -64,8 +161,13 @@ export function decodeItemContent(bytes: Uint8Array): VaultItemContent {
 		throw new InvalidPayloadError('contenuto elemento non valido');
 	}
 	const v = parsed as Record<string, unknown>;
+	if (v && v.t === 'folders' && isFolderNodeArray(v.tree)) {
+		return { t: 'folders', tree: v.tree };
+	}
 	if (v && v.t === 'text' && typeof v.title === 'string' && typeof v.d === 'string') {
-		return { t: 'text', title: v.title, d: v.d };
+		const extra = optionalFolderAndTags(v);
+		if (extra === null) throw new InvalidPayloadError('contenuto elemento non valido');
+		return { t: 'text', title: v.title, d: v.d, ...extra };
 	}
 	if (
 		v &&
@@ -75,7 +177,21 @@ export function decodeItemContent(bytes: Uint8Array): VaultItemContent {
 		typeof v.m === 'string' &&
 		typeof v.d === 'string'
 	) {
-		return { t: 'file', title: v.title, n: v.n, m: v.m, d: v.d };
+		const extra = optionalFolderAndTags(v);
+		if (extra === null) throw new InvalidPayloadError('contenuto elemento non valido');
+		return { t: 'file', title: v.title, n: v.n, m: v.m, d: v.d, ...extra };
+	}
+	if (
+		v &&
+		v.t === 'credential' &&
+		typeof v.title === 'string' &&
+		typeof v.username === 'string' &&
+		typeof v.password === 'string' &&
+		typeof v.url === 'string'
+	) {
+		const extra = optionalFolderAndTags(v);
+		if (extra === null) throw new InvalidPayloadError('contenuto elemento non valido');
+		return { t: 'credential', title: v.title, username: v.username, password: v.password, url: v.url, ...extra };
 	}
 	throw new InvalidPayloadError('contenuto elemento non valido');
 }
@@ -224,4 +340,32 @@ export async function deleteItem(base: string, id: string): Promise<void> {
 		console.error('deleteItem: risposta HTTP non ok', res.status, await safeText(res));
 		throw new Error(GENERIC_ERROR);
 	}
+}
+
+/**
+ * Crea un elemento quando l'id reale è conosciuto solo DOPO la POST — estrazione della
+ * danza "cifra con un id placeholder, poi ricifra con quello vero se differisce" scritta
+ * per la prima volta in routes/vault/personale/+page.svelte::submitForm (vedi quel
+ * commento per la spiegazione completa del problema: l'AAD di un elemento lega il
+ * ciphertext al suo item_id esatto, ma il server lo assegna solo alla creazione).
+ * Generalizzata qui perché ora serve in tre punti: creazione di un elemento normale nel
+ * vault personale, nel vault aziendale, e del registro cartelle nascosto.
+ *
+ * `encryptFor` chiude, lato chiamante, su vaultKey/vaultId/keyVersion/plaintext — questo
+ * file resta senza alcuna dipendenza da #lib/crypto (confine già esistente, documentato
+ * in testa al file: qui si fissa solo forma e trasporto, mai la cifratura).
+ */
+export async function createItemWithRealId(
+	base: '/api/vault/personal' | '/api/vault/company',
+	keyVersion: number,
+	encryptFor: (itemId: string) => Promise<string>
+): Promise<VaultItem> {
+	const placeholderId = crypto.randomUUID();
+	const placeholderCiphertext = await encryptFor(placeholderId);
+	const created = await createItem(base, keyVersion, placeholderCiphertext);
+	if (created.id === placeholderId) return created;
+
+	const realCiphertext = await encryptFor(created.id);
+	await updateItem(base, created.id, keyVersion, realCiphertext);
+	return { ...created, ciphertext: realCiphertext };
 }

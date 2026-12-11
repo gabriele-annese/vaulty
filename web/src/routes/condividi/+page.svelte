@@ -16,11 +16,14 @@
 		CardFooter
 	} from '#lib/components/ui/card/index.js';
 	import { Alert, AlertTitle, AlertDescription } from '#lib/components/ui/alert/index.js';
-	import { Tabs, TabsList, TabsTrigger, TabsContent } from '#lib/components/ui/tabs/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
+	import SegmentedControl from '#lib/components/segmented-control.svelte';
 	import { toast } from 'svelte-sonner';
 	import CopyIcon from '@lucide/svelte/icons/copy';
 	import CheckIcon from '@lucide/svelte/icons/check';
+	import FileTextIcon from '@lucide/svelte/icons/file-text';
+	import FileIcon from '@lucide/svelte/icons/file';
+	import FlameIcon from '@lucide/svelte/icons/flame';
 	import { b64urlEncode, encrypt, exportKey, generateKey, type Plain } from '#lib/crypto/crypto.js';
 	import { createSecret } from '#lib/api/secrets.js';
 
@@ -30,6 +33,10 @@
 
 	type Tipo = 'text' | 'file';
 	let tipo = $state<Tipo>('text');
+	const tipoOptions = [
+		{ value: 'text' as const, label: 'Testo', icon: FileTextIcon },
+		{ value: 'file' as const, label: 'File', icon: FileIcon }
+	];
 	let testo = $state('');
 	let fileList = $state<FileList | null>(null);
 
@@ -41,6 +48,7 @@
 		{ seconds: 604800, label: '7 giorni' }
 	] as const;
 	let ttlSeconds = $state<number>(86400); // "1 giorno" selezionato di default
+	const ttlOptions = PRESET_SCADENZA.map((p) => ({ value: p.seconds, label: p.label }));
 
 	// Default true: il link si autodistrugge alla prima lettura (comportamento di sempre).
 	// Disattivandolo, il link resta leggibile più volte fino alla scadenza scelta sopra —
@@ -171,52 +179,36 @@
 			</CardHeader>
 			<CardContent>
 				<form class="flex flex-col gap-4" onsubmit={condividi}>
-					<Tabs bind:value={tipo}>
-						<TabsList>
-							<TabsTrigger value="text">Testo</TabsTrigger>
-							<TabsTrigger value="file">File</TabsTrigger>
-						</TabsList>
-						<TabsContent value="text">
-							<div class="flex flex-col gap-2">
-								<Label for="testo-segreto">Il segreto da condividere</Label>
-								<Textarea
-									id="testo-segreto"
-									bind:value={testo}
-									placeholder="Scrivi qui la password, la chiave o il messaggio da condividere…"
-									rows={5}
-								/>
-							</div>
-						</TabsContent>
-						<TabsContent value="file">
-							<div class="flex flex-col gap-2">
-								<Label for="file-segreto">Il file da condividere</Label>
-								<Input id="file-segreto" type="file" bind:files={fileList} />
-								{#if fileList?.[0]}
-									<p class="text-muted-foreground text-sm">
-										{fileList[0].name} · {Math.ceil(fileList[0].size / 1024)} KB
-									</p>
-								{/if}
-								<p class="text-muted-foreground text-sm">Dimensione massima: 10 MB.</p>
-							</div>
-						</TabsContent>
-					</Tabs>
+					<SegmentedControl options={tipoOptions} bind:value={tipo} ariaLabel="Tipo di contenuto" />
+
+					{#if tipo === 'text'}
+						<div class="flex flex-col gap-2">
+							<Label for="testo-segreto">Il segreto da condividere</Label>
+							<Textarea
+								id="testo-segreto"
+								bind:value={testo}
+								placeholder="Scrivi qui la password, la chiave o il messaggio da condividere…"
+								rows={5}
+							/>
+						</div>
+					{:else}
+						<div class="flex flex-col gap-2">
+							<Label for="file-segreto">Il file da condividere</Label>
+							<Input id="file-segreto" type="file" bind:files={fileList} />
+							{#if fileList?.[0]}
+								<p class="text-muted-foreground text-sm">
+									{fileList[0].name} · {Math.ceil(fileList[0].size / 1024)} KB
+								</p>
+							{/if}
+							<p class="text-muted-foreground text-sm">Dimensione massima: 10 MB.</p>
+						</div>
+					{/if}
 
 					<fieldset class="flex flex-col gap-2">
 						<legend class="text-sm font-medium"
 							>Per quanto tempo il link deve restare disponibile</legend
 						>
-						<div class="flex gap-2">
-							{#each PRESET_SCADENZA as preset (preset.seconds)}
-								<Button
-									type="button"
-									variant={ttlSeconds === preset.seconds ? 'default' : 'outline'}
-									aria-pressed={ttlSeconds === preset.seconds}
-									onclick={() => (ttlSeconds = preset.seconds)}
-								>
-									{preset.label}
-								</Button>
-							{/each}
-						</div>
+						<SegmentedControl options={ttlOptions} bind:value={ttlSeconds} ariaLabel="Scadenza del link" />
 						<p class="text-muted-foreground text-sm">
 							{#if distruggiAllaLettura}
 								In ogni caso, il link smette di funzionare non appena qualcuno lo apre e ne vede
@@ -228,8 +220,9 @@
 						</p>
 					</fieldset>
 
-					<div class="flex items-center justify-between gap-4 rounded-md border p-3">
-						<div class="flex flex-col gap-0.5">
+					<div class="flex items-center gap-2">
+						<FlameIcon class="text-muted-foreground size-4 shrink-0" />
+						<div class="flex min-w-0 flex-1 flex-col gap-0.5">
 							<Label for="distruggi-alla-lettura">Distruggi dopo la prima lettura</Label>
 							<p class="text-muted-foreground text-sm">
 								{#if distruggiAllaLettura}

@@ -80,6 +80,30 @@ come 500. Il test deterministico `TestCompanyRotation_ConcurrentStartIsIdempoten
 classe di bug senza bisogno di goroutine reali — utile come modello se devi
 scrivere un test simile per un'altra operazione idempotente.
 
+## Subito dopo aver creato la passphrase del vault, creare un elemento/una cartella fallisce — ma dopo un refresh funziona
+
+**Causa storica** (D36 in `.plan/DECISIONS.md`): una corsa tra
+`routes/vault/+layout.svelte` (il gate di sblocco) e la pagina del vault
+personale appena montata. Il gate impostava
+`vaultKeys.identityPrivateKey`/`identityPublicKey` (che fa scattare
+`vaultKeys.isUnlocked`, quindi il montaggio della pagina) **prima** di
+attendere il completamento di `ensurePersonalVaultKey` — la funzione che fa
+anche la `PUT /api/vault/personal/key` di bootstrap. La pagina appena
+montata faceva la propria `GET /api/vault/personal` in parallelo a quella
+`PUT`: se vinceva la corsa, metteva in cache `key_version = 0` per sempre
+(letto una sola volta in `onMount`), e ogni creazione falliva in silenzio
+da quel momento, in quella sessione del browser. Un refresh funzionava
+sempre perché il bootstrap era già completato lato server a quel punto.
+**Verifica**: in `+layout.svelte`, l'assegnazione a
+`vaultKeys.identityPrivateKey`/`identityPublicKey` deve avvenire SEMPRE
+dopo `await ensurePersonalVaultKey(...)`, mai prima, in entrambi
+`submitCreate` e `submitUnlock` — mai lasciare che `isUnlocked` diventi
+vero prima che la chiave del vault personale sia garantita pronta lato
+server. Bug di sincronizzazione tra due componenti Svelte attraverso
+richieste di rete reali: non riproducibile da un test Vitest isolato,
+serve un browser vero (stessa classe di problema della prima voce di
+questo documento).
+
 ## Un deploy fallito non torna mai indietro (il rollback automatico non scatta)
 
 **Causa storica** (D31 in `.plan/DECISIONS.md`): `docker compose up -d` può

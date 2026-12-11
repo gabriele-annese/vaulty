@@ -1,0 +1,73 @@
+<script module lang="ts">
+	// Tipi esportati in un <script module> separato: un <script> di istanza con l'attributo
+	// `generics` non ammette `export` arbitrari (solo i veri export ES vivono nello script
+	// di modulo) — qui il parametro T non è disponibile, quindi SegmentedOption resta
+	// genericamente vincolato a `string | number` e viene istanziato con il T concreto al
+	// punto d'uso in Props sotto.
+	import type { Component } from 'svelte';
+
+	export interface SegmentedOption<V extends string | number = string> {
+		value: V;
+		label: string;
+		icon?: Component;
+	}
+</script>
+
+<script lang="ts" generics="T extends string | number">
+	// Controllo generico "scegli esattamente 1 di N opzioni", pensato per sostituire pulsanti
+	// indipendenti (flex gap-2 di Button scollegati, ciascuno con la propria forma) con un
+	// unico elemento visivo coeso — un solo contenitore con un bordo, i segmenti dentro senza
+	// spazi tra loro. Non è un wrapper di un componente shadcn-svelte (vive in
+	// #lib/components/, non sotto ui/): bits-ui non ha un primitivo "toggle group" già
+	// installato in questo progetto, e introdurne uno (o un Popover/Select con overlay
+	// posizionato) solo per questo sarebbe una superficie CSP nuova ed evitabile (la CSP
+	// reale del frontend è `style-src 'self'`, senza 'unsafe-inline': nessun componente
+	// installato oggi usa un overlay Floating-UI, e questo controllo non ne ha bisogno).
+	// T può essere string O number (es. i preset di scadenza di condividi/+page.svelte sono
+	// numeri di secondi) — mai altro, per poter confrontare i valori con === in sicurezza.
+	//
+	// role="group" + aria-pressed per ogni segmento (non role="tablist"/"tab"): è la
+	// semantica giusta per "un'impostazione con N valori possibili", diversa da una vera
+	// navigazione a tab — stessa interpretazione già usata dai pulsanti di preset scadenza
+	// in condividi/+page.svelte prima di questo refactor.
+	import { cn } from '#lib/utils.ts';
+
+	interface Props {
+		options: SegmentedOption<T>[];
+		value: T;
+		disabled?: boolean;
+		ariaLabel: string;
+		class?: string;
+	}
+
+	let { options, value = $bindable(), disabled = false, ariaLabel, class: className }: Props = $props();
+</script>
+
+<div
+	role="group"
+	aria-label={ariaLabel}
+	class={cn('inline-flex gap-0.5 rounded-md border bg-muted p-0.5', className)}
+>
+	{#each options as option (option.value)}
+		{@const active = option.value === value}
+		<button
+			type="button"
+			aria-pressed={active}
+			{disabled}
+			class={cn(
+				'inline-flex flex-1 items-center justify-center gap-1.5 rounded-[calc(var(--radius)-4px)] px-3 py-1.5 text-sm font-medium transition-colors',
+				'disabled:pointer-events-none disabled:opacity-50',
+				active
+					? 'bg-background text-foreground shadow-xs'
+					: 'text-muted-foreground hover:text-foreground'
+			)}
+			onclick={() => (value = option.value)}
+		>
+			{#if option.icon}
+				{@const Icon = option.icon}
+				<Icon class="size-4" />
+			{/if}
+			{option.label}
+		</button>
+	{/each}
+</div>
