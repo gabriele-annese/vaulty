@@ -44,6 +44,37 @@ test('crea un segreto, lo legge, una seconda lettura fallisce', async ({ page })
 	await expect(page.getByText('Questo link non è più disponibile', { exact: true })).toBeVisible();
 });
 
+// Nuova opzione: disattivando "Distruggi dopo la prima lettura" il link deve restare
+// leggibile più di una volta, a differenza del comportamento di default verificato sopra.
+test('con "distruggi dopo la prima lettura" disattivato, il link si legge più volte', async ({
+	page
+}) => {
+	await mockMe(page, DEFAULT_USER);
+	await mockSecretsLifecycle(page);
+
+	await page.goto('/condividi');
+	await expect(page.getByText('Condividi un segreto', { exact: true })).toBeVisible();
+
+	const segreto = 'questo link deve restare leggibile più volte';
+	await page.getByLabel('Il segreto da condividere').fill(segreto);
+	await page.getByRole('switch', { name: 'Distruggi dopo la prima lettura' }).click();
+	await page.getByRole('button', { name: 'Crea il link' }).click();
+
+	await expect(page.getByText('Il link è pronto', { exact: true })).toBeVisible();
+	const link = await page.getByLabel('Link da condividere').inputValue();
+
+	await page.goto(link);
+	await page.getByRole('button', { name: 'Mostra il segreto' }).click();
+	await expect(page.getByText(segreto)).toBeVisible();
+
+	// Seconda lettura dello stesso link (stessa cautela sulla navigazione same-document
+	// descritta sopra): deve riuscire di nuovo, non dare "non più disponibile".
+	await page.goto('/condividi');
+	await page.goto(link);
+	await page.getByRole('button', { name: 'Mostra il segreto' }).click();
+	await expect(page.getByText(segreto)).toBeVisible();
+});
+
 test('un link senza la chiave nel fragment mostra un errore chiaro, senza consumare nulla', async ({
 	page
 }) => {

@@ -13,7 +13,9 @@ package redisstore
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -26,6 +28,35 @@ type Store struct {
 	client *redis.Client
 	prefix string // namespacing delle chiavi, es. "vaulty:secret:"
 }
+
+// envelope è ciò che finisce DAVVERO come valore Redis sotto key(id): non il
+// payload nudo come nella versione precedente, ma payload+flag insieme —
+// serve a Take per sapere, con una sola lettura, se questo segreto va
+// cancellato ora o può restare leggibile fino alla scadenza (vedi il
+// commento su Store.Put in internal/store/store.go). Il JSON resta privato
+// a questo file: dall'esterno lo store continua a restituire solo il
+// payload, mai l'involucro.
+type envelope struct {
+	Payload string `json:"payload"`
+	Burn    bool   `json:"burn"`
+}
+
+// takeScript implementa Take in UN SOLO comando atomico lato server (stessa
+// garanzia di GETDEL usato nella versione precedente, vedi il commento
+// esteso su Take sotto): legge il valore, lo decodifica, e cancella la
+// chiave SOLO se l'involucro ha burn=true. redis.NewScript gestisce da solo
+// la cache EVALSHA/fallback EVAL — non dobbiamo occuparcene qui.
+var takeScript = redis.NewScript(`
+local v = redis.call('GET', KEYS[1])
+if v == false then
+	return false
+end
+local decoded = cjson.decode(v)
+if decoded.burn then
+	redis.call('DEL', KEYS[1])
+end
+return v
+`)
 
 // New crea un redisstore.Store a partire da un client già configurato
 // (indirizzo, auth, TLS ecc. sono responsabilità di chi costruisce il client,
@@ -69,8 +100,18 @@ func (s *Store) key(id string) string {
 // impostata ora (true = non esisteva ed è stata creata, false = esisteva
 // già e non è stata toccata). NON è un booleano "esiste" — occhio a non
 // leggerlo al contrario.
-func (s *Store) Put(ctx context.Context, id, payload string, ttl time.Duration) error {
-	set, err := s.client.SetNX(ctx, s.key(id), payload, ttl).Result()
+//
+// Il valore scritto non è il payload nudo ma envelope{Payload, Burn}
+// serializzato in JSON (vedi sopra): Take deve poter decidere se cancellare
+// la chiave SENZA un secondo round-trip per andare a leggere altrove il
+// flag burnAfterRead, quindi il flag viaggia insieme al payload nello
+// stesso valore Redis.
+func (s *Store) Put(ctx context.Context, id, payload string, ttl time.Duration, burnAfterRead bool) error {
+	data, err := json.Marshal(envelope{Payload: payload, Burn: burnAfterRead})
+	if err != nil {
+		return fmt.Errorf("redisstore: serializzazione envelope: %w", err)
+	}
+	set, err := s.client.SetNX(ctx, s.key(id), data, ttl).Result()
 	if err != nil {
 		return err
 	}
@@ -81,41 +122,49 @@ func (s *Store) Put(ctx context.Context, id, payload string, ttl time.Duration) 
 	return nil
 }
 
-// Take legge il payload associato a id e lo cancella da Redis nella stessa
-// operazione, restituendo store.ErrNotFound se l'id non esiste (più non
-// esiste MAI, perché l'abbiamo appena consumato, oppure perché non è mai
-// esistito o è già scaduto).
+// Take legge il payload associato a id, e lo cancella da Redis SOLO se era
+// stato salvato con burnAfterRead=true (il default, vedi Store.Put in
+// internal/store/store.go) — altrimenti resta leggibile da chiunque abbia
+// il link finché non scade naturalmente (il TTL impostato da SetNX in Put
+// continua a valere invariato, Take non lo tocca). store.ErrNotFound se
+// l'id non esiste: mai esistito, già consumato da una lettura precedente
+// (solo per i segreti "a lettura unica"), o scaduto.
 //
-// Usiamo client.GetDel, che corrisponde al comando Redis GETDEL: anche
-// questo è UN SOLO comando, eseguito atomicamente dal server. La stessa
-// identica garanzia di SetNX, applicata alla lettura: se facessimo "GET key"
-// e poi, solo se trovato, "DEL key" come due comandi separati, si riapre
-// proprio la finestra di race condition di T10 — due client potrebbero
-// entrambi fare GET con successo prima che uno dei due arrivi a fare DEL,
-// e leggerebbero lo stesso segreto due volte. Con GETDEL invece Redis
-// garantisce che solo UNA richiesta possa effettivamente "vedere" il valore
-// e cancellarlo: le richieste concorrenti successive trovano semplicemente
-// la chiave già assente.
+// takeScript (sopra) esegue GET+decodifica+DEL-condizionale in UN SOLO
+// comando EVAL, eseguito atomicamente dal server Redis: la stessa identica
+// garanzia che prima otteneva GETDEL in un solo comando, applicata qui con
+// una condizione in più. Se facessimo "GET key" e poi, solo se
+// decoded.Burn, "DEL key" come due comandi Go separati, si riapre la
+// finestra di race condition di T10: due richieste concorrenti potrebbero
+// entrambe superare il GET prima che una delle due arrivi al DEL, e
+// leggerebbero lo stesso segreto "a lettura unica" due volte. Lo script è
+// invece un'unica unità di esecuzione lato server, Redis è single-threaded
+// per l'esecuzione dei comandi (e degli script): nessuna altra richiesta
+// può intromettersi a metà.
 //
-// Non serve quindi WATCH/MULTI (le transazioni Redis): quelle servono per
-// comporre PIÙ comandi in modo atomico, ma qui ci basta UN comando che fa
-// già tutto da solo — usare MULTI qui sarebbe complessità in più senza
-// nessun beneficio di sicurezza aggiuntivo.
-//
-// GetDel ritorna (string, error). Se la chiave non esiste, l'errore è
-// redis.Nil: lo traduciamo in store.ErrNotFound, che è il contratto
-// dell'interfaccia Store. Altri errori (rete, timeout, protocollo...) li
-// propaghiamo tali e quali: NON sono "segreto non trovato", sono guasti
-// infrastrutturali, e il livello sopra (internal/api) decide se e come
-// uniformarli nella risposta HTTP — non è compito di questo store nascondere
-// la differenza.
+// Script.Run ritorna (any, error). Lo script Lua ritorna `false` quando la
+// chiave non esiste (GET fallito): go-redis traduce un `false` Lua in un
+// reply nil, che arriva qui come redis.Nil — lo mappiamo su
+// store.ErrNotFound, lo stesso contratto di sempre. Altri errori (rete,
+// timeout, protocollo, o un envelope corrotto che fallisce la decodifica
+// Go) li propaghiamo tali e quali: NON sono "segreto non trovato", sono
+// guasti anomali, e il livello sopra (internal/api) decide se e come
+// uniformarli nella risposta HTTP.
 func (s *Store) Take(ctx context.Context, id string) (string, error) {
-	payload, err := s.client.GetDel(ctx, s.key(id)).Result()
+	res, err := takeScript.Run(ctx, s.client, []string{s.key(id)}).Result()
 	if err != nil {
 		if errors.Is(err, redis.Nil) {
 			return "", store.ErrNotFound
 		}
 		return "", err
 	}
-	return payload, nil
+	raw, ok := res.(string)
+	if !ok {
+		return "", fmt.Errorf("redisstore: risposta inattesa dallo script take: %T", res)
+	}
+	var env envelope
+	if err := json.Unmarshal([]byte(raw), &env); err != nil {
+		return "", fmt.Errorf("redisstore: envelope non decodificabile: %w", err)
+	}
+	return env.Payload, nil
 }

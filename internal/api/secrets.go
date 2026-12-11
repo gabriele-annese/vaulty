@@ -204,6 +204,14 @@ func (s *Server) Routes() http.Handler {
 type createReq struct {
 	Payload    string `json:"payload"`
 	TTLSeconds int    `json:"ttl_seconds"`
+
+	// BurnAfterRead è un *bool, non un bool, per distinguere "campo assente"
+	// da "esplicitamente false": il default deve restare true (distrugge il
+	// segreto alla prima lettura) anche per un client più vecchio che non
+	// manda ancora questo campo — con un bool nudo, l'assenza del campo
+	// JSON si decodificherebbe come false (zero value), invertendo il
+	// default senza che nessuno lo abbia chiesto. Letto in create() sotto.
+	BurnAfterRead *bool `json:"burn_after_read"`
 }
 
 func (s *Server) create(w http.ResponseWriter, r *http.Request) {
@@ -242,6 +250,13 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Default true (distrutto alla prima lettura): vedi il commento su
+	// createReq.BurnAfterRead sopra per il perché del puntatore.
+	burnAfterRead := true
+	if req.BurnAfterRead != nil {
+		burnAfterRead = *req.BurnAfterRead
+	}
+
 	// 6. Genera un id casuale e salva con s.store.Put(r.Context(), ...)
 	for range 3 {
 		id, err := newID()
@@ -254,7 +269,7 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusInternalServerError, "errore interno")
 			return
 		}
-		err = s.store.Put(r.Context(), id, req.Payload, ttl)
+		err = s.store.Put(r.Context(), id, req.Payload, ttl, burnAfterRead)
 		if errors.Is(err, store.ErrExists) {
 			continue // id già esistente, riprovo
 		}

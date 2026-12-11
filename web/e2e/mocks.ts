@@ -55,22 +55,28 @@ export async function mockIdentity(
  * Mocka l'intero ciclo di vita di un segreto temporaneo (POST /api/secrets + POST
  * /api/secrets/{id}/reveal), con stato condiviso in chiusura: la creazione salva il
  * payload cifrato ESATTAMENTE come l'ha prodotto il client (cifratura vera, solo il
- * trasporto è finto), e la prima reveal lo consuma per davvero — una seconda reveal sullo
- * stesso id risponde 404, esattamente come farebbe il server reale (vedi
- * internal/api/secrets.go).
+ * trasporto è finto), e la prima reveal lo consuma per davvero SOLO se il segreto è stato
+ * creato con burn_after_read:true (il default, anche quando il campo è assente dal body —
+ * stessa interpretazione di internal/api/secrets.go::createReq.BurnAfterRead) — una
+ * seconda reveal sullo stesso id risponde 404 in quel caso, esattamente come farebbe il
+ * server reale. Con burn_after_read:false il segreto resta leggibile da più reveal.
  */
 export async function mockSecretsLifecycle(page: Page): Promise<void> {
 	let nextId = 1;
-	const store = new Map<string, string>(); // id -> payload cifrato
+	const store = new Map<string, { payload: string; burn: boolean }>();
 
 	await page.route('**/api/secrets', async (route) => {
 		if (route.request().method() !== 'POST') {
 			await route.continue();
 			return;
 		}
-		const body = route.request().postDataJSON() as { payload: string; ttl_seconds: number };
+		const body = route.request().postDataJSON() as {
+			payload: string;
+			ttl_seconds: number;
+			burn_after_read?: boolean;
+		};
 		const id = `secret-${nextId++}`;
-		store.set(id, body.payload);
+		store.set(id, { payload: body.payload, burn: body.burn_after_read ?? true });
 		await route.fulfill({
 			status: 201,
 			contentType: 'application/json',
@@ -84,12 +90,18 @@ export async function mockSecretsLifecycle(page: Page): Promise<void> {
 	await page.route('**/api/secrets/*/reveal', async (route) => {
 		const url = new URL(route.request().url());
 		const id = url.pathname.split('/')[3]; // /api/secrets/{id}/reveal
-		const payload = store.get(id);
-		if (payload === undefined) {
+		const entry = store.get(id);
+		if (entry === undefined) {
 			await route.fulfill({ status: 404, contentType: 'application/json', body: '{}' });
 			return;
 		}
-		store.delete(id); // consumato: una seconda reveal deve dare 404, come il server reale
-		await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ payload }) });
+		if (entry.burn) {
+			store.delete(id); // consumato: una seconda reveal deve dare 404, come il server reale
+		}
+		await route.fulfill({
+			status: 200,
+			contentType: 'application/json',
+			body: JSON.stringify({ payload: entry.payload })
+		});
 	});
 }

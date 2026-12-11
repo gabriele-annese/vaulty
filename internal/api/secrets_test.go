@@ -223,6 +223,36 @@ func TestRevealIsSingleUse(t *testing.T) {
 	}
 }
 
+// TestCreateBurnAfterReadFalseAllowsMultipleReveal verifica il nuovo
+// comportamento opzionale: con "burn_after_read":false, due reveal
+// successive sullo stesso id devono riuscire entrambe (a differenza di
+// TestRevealIsSingleUse, che è il default implicito quando il campo è
+// assente).
+func TestCreateBurnAfterReadFalseAllowsMultipleReveal(t *testing.T) {
+	srv := newTestServer()
+	sid, csrfToken := newAuthedSession(t, srv)
+
+	rec := doCreate(t, srv, `{"payload":"`+validPayloadForTest+`","ttl_seconds":60,"burn_after_read":false}`, "application/json", sid, csrfToken)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create: status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var created map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &created)
+	id := created["id"].(string)
+
+	for i := range 2 {
+		rec = doReveal(t, srv, id)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("reveal #%d: status = %d, voluto 200 (burn_after_read:false deve permettere letture multiple)", i+1, rec.Code)
+		}
+		var revealed map[string]string
+		_ = json.Unmarshal(rec.Body.Bytes(), &revealed)
+		if revealed["payload"] != validPayloadForTest {
+			t.Fatalf("reveal #%d: payload = %q, voluto %q", i+1, revealed["payload"], validPayloadForTest)
+		}
+	}
+}
+
 // TestRevealUnknownID verifica che un id sintatticamente valido ma mai
 // esistito dia la stessa risposta 404 di un id già consumato (T2/T4): il
 // server non deve rivelare in nessun caso la differenza.

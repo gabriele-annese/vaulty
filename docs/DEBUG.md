@@ -113,6 +113,26 @@ esplicitamente "Management interface listening on http://0.0.0.0:9000" —
 se l'healthcheck in `compose.dev.yml`/`compose.prod.yml` punta alla 8080,
 va corretto a 9000.
 
+## Keycloak: cliccando "Esci" compare la pagina di Keycloak "We are sorry... Invalid redirect uri"
+
+**Causa storica** (D33 in `.plan/DECISIONS.md`): il logout usa RP-Initiated Logout
+(`internal/auth/server.go::buildLogoutURL`), che manda a Keycloak `client_id` +
+`post_logout_redirect_uri=<VAULTY_PUBLIC_BASE_URL>` — Keycloak valida questo
+parametro contro un attributo del client **separato** da `redirectUris`
+(`post.logout.redirect.uris`), che un realm importato da un JSON scritto a mano
+non ha per niente, a differenza di un client creato dalla console admin (che lo
+precompila con `+`, "stesso elenco di redirectUris"). **Verifica**: il client
+`vaulty-bff` in `deploy/keycloak/vaulty-realm.json` deve avere
+`"attributes": {"post.logout.redirect.uris": "http://localhost:8080"}` — un
+valore indipendente da `redirectUris`, non riusabile per analogia nemmeno con
+`+` (il valore che il backend manda, `http://localhost:8080`, non coincide con
+`.../auth/callback`, l'unica voce di `redirectUris`). **Se il sintomo persiste
+dopo aver corretto il file**: `--import-realm` importa un realm solo al
+primissimo avvio di un volume dati vuoto, non lo re-importa su un realm già
+esistente — ricrea il volume (`docker compose -f deploy/compose.dev.yml down -v
+&& up -d`) o aggiorna lo stesso campo a mano dalla console admin (client
+`vaulty-bff` → impostazioni di Logout → "Valid post logout redirect URIs").
+
 ## Container/reti/volumi Docker "fantasma" dopo aver lanciato `compose.dev.yml` e `compose.prod.yml` dalla stessa cartella
 
 **Causa storica** (D29 in `.plan/DECISIONS.md`): senza un campo `name:`

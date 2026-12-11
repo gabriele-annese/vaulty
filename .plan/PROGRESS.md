@@ -32,6 +32,36 @@
 - Rischio accettato e documentato (`VAULT_FORMAT.md`): un membro aziendale abilitato può rifiutarsi o non riuscire a wrappare la chiave per un nuovo membro/durante una rotazione — mitigato dalla ripetibilità dell'operazione da parte di un membro qualsiasi, non eliminato.
 - Fasi 3-5 (frontend, container/CI-CD, documentazione) non ancora pianificate in dettaglio — da riprendere con un nuovo ciclo di pianificazione, rispettando l'ordine "backend completo prima del frontend" ormai soddisfatto.
 
+## 2026-12-09/10 — Fase 3: frontend (voce di diario retroattiva)
+
+Questa voce non è stata scritta a suo tempo (lacuna del diario, non del lavoro svolto —
+tutto il resto di `.plan/` per questa fase, in particolare `TASKS.md` sezione Fase 3 e
+D12-D21/D23-D26 in `DECISIONS.md`, è completo e dettagliato). Riassunto per non
+lasciare un buco nella cronologia:
+
+- Rebranding "Sigillo" → "Vaulty" (D23), incluse le stringhe di domain-separation
+  crittografiche (AAD/HKDF-info), con rigenerazione dei test vector congelati eseguendo
+  davvero l'implementazione aggiornata, mai calcolati a mano.
+- Toolchain frontend (Tailwind v4, shadcn-svelte, `adapter-static`, `internal/webui` con
+  `//go:embed all:dist` — D20 per il bug del prefisso `all:` mancante), CSP parametrizzabile
+  (D16, D21 per l'hash dello script di bootstrap e `'wasm-unsafe-eval'`).
+  4 correzioni al contratto di Fase 2 scoperte progettando il frontend (lacune, non scelte
+  di design): `GET /api/vault/personal/key`, `GET /api/vault/company/key`,
+  `GET /api/vault/company/members/{userID}/public-key`, `PUT /api/me/identity/passphrase`.
+- Le 8 schermate del brief, in task paralleli su file non sovrapposti (Condividi/Link
+  pronto/Apri segreto, Login/layout/tema/Impostazioni, Vault personale+sblocco, Vault
+  aziendale+membership+rotazione).
+- **Bug critici trovati SOLO testando in un browser vero, invisibili a build/vet/test
+  automatici**: routing (`PUT /api/me/identity/passphrase` cadeva sul fallback SPA, D24);
+  rotazione della chiave aziendale (`CurrentVersion` confusa con la versione "in rinnovo",
+  D22); race condition concorrente su un bootstrap/rotazione (D25, indice unico parziale a
+  livello di database). Più 3 finding di una revisione di sicurezza indipendente, tutti
+  corretti (D26: chiavi non azzerate al logout, duplicazione mai convergente di
+  `getIdentity`/`putIdentity`, `npm test` che raccoglieva per sbaglio gli spec Playwright).
+- Playwright (D15, route mocking): 7 scenari, tutti verdi. Budget JS verificato (~100-103 KB
+  compressi al primo caricamento, in linea con il riferimento informale del piano).
+- **Fase 3 completata.**
+
 ## 2026-12-10 — Fase 4: container, CI/CD, deploy
 
 - Istruzione dell'utente: "prosegui con le fasi 4 e 5", in continuità con "continua, se hai dubbi prendi la soluzione migliore non chiedere a me" già confermato in Fase 3 — eseguita in autonomia, rispettando l'unico vincolo esplicito del piano (nessun server/dominio reale toccato).
@@ -45,3 +75,52 @@
 ### Limiti noti / problemi aperti (Fase 4)
 - `ci.yml`/`release.yml` non sono mai stati eseguiti realmente su GitHub Actions (richiederebbe un push/tag reale e secret reali, fuori perimetro per questa sessione) — solo la sintassi YAML è stata validata localmente.
 - Il GitHub Environment `production` con reviewer obbligatorio va creato una tantum nelle impostazioni del repository: non esiste codice che lo faccia da solo (per scelta — è esattamente il controllo che garantisce l'approvazione manuale).
+
+## 2026-12-10 — Fase 5: documentazione
+
+- `docs/API.md` (riferimento HTTP leggibile, derivato da `internal/vault/routes.go`/
+  `internal/auth/server.go`/`internal/api/secrets.go` e `.plan/CONTRACTS.md`),
+  `docs/ARCHITETTURA.md` (vista d'insieme, principio zero-knowledge, confini di fiducia),
+  `docs/DEPLOY.md` (procedura end-to-end, incluso il motivo per cui il client Keycloak di
+  produzione non è precostruito), `docs/AMMINISTRAZIONE.md` (gestione utenti/gruppi via
+  Keycloak, rotazione della chiave aziendale, audit log, passphrase persa — cosa è
+  recuperabile e cosa no —, backup/restore), `docs/DEBUG.md` (un'entry per ciascuno dei bug
+  critici reali già incontrati in questo progetto, non un elenco generico). Aggiornato
+  `docs/SVILUPPO_LOCALE.md` (riferimento a `deploy/compose.dev.yml`, milestone del login
+  Keycloak reale). Scritto `README.md` (non esisteva prima).
+- **Fase 5 completata.** Verifica finale rieseguita dopo Fase 4-5 (nessuna delle quali tocca
+  codice Go/TS): `go build`/`go vet`/`gofmt -l`/`go test -race -count=1` (con Postgres
+  reale) e `npm test`/`npm run check`/`npm run e2e` tutti verdi.
+
+## 2026-12-10 — Opzione "distruggi dopo la prima lettura" + fix logout Keycloak locale
+
+Due richieste dell'utente dopo il completamento delle 5 fasi: un'opzione per i link
+condivisi e un bug di logout già riscontrato in locale.
+
+- **`burn_after_read` opzionale su `POST /api/secrets`, default `true`** (D32,
+  `.plan/DECISIONS.md`): chi condivide può ora scegliere, con uno switch in `/condividi`
+  ("Distruggi dopo la prima lettura", attivo di default), se il link si autodistrugge alla
+  prima lettura (comportamento di sempre) o resta leggibile più volte fino alla scadenza.
+  Nessun cambiamento al formato crittografico del link (`FORMAT.md`): è una scelta su come
+  il server tratta lo stesso blob opaco, non sul suo contenuto. Toccati: `store.Store`
+  (interfaccia), `store.Memory`, `internal/store/redisstore` (che non poteva più usare
+  `GETDEL` da solo — ora un envelope JSON `{payload,burn}` + uno script Lua atomico
+  `GET`+`DEL` condizionale), `internal/api/secrets.go` (`createReq.BurnAfterRead *bool`, per
+  distinguere "assente" da "esplicitamente false"), `web/src/lib/api/secrets.ts`,
+  `web/src/routes/condividi/+page.svelte`. Nuovi test in tutti i livelli (store, API,
+  Playwright) che verificano letture multiple quando l'opzione è disattivata, oltre ai
+  test già esistenti che continuano a verificare il default. `docs/FORMAT.md`/`API.md`/
+  `THREAT_MODEL.md` (v0.4: garanzia 2 e T2/T10 ora condizionali, nuova non-garanzia
+  esplicita) aggiornati in conseguenza.
+- **Logout Keycloak locale: "Invalid redirect uri"** (D33): la logica di
+  `internal/auth/server.go::buildLogoutURL` era già corretta; il client `vaulty-bff` in
+  `deploy/keycloak/vaulty-realm.json` non aveva l'attributo `post.logout.redirect.uris`
+  (separato da `redirectUris`, che un realm importato da JSON scritto a mano non eredita
+  automaticamente a differenza di un client creato dalla console admin). Corretto
+  aggiungendo `"attributes": {"post.logout.redirect.uris": "http://localhost:8080"}` al
+  client. `docs/DEBUG.md` aggiornato con una entry dedicata (`--import-realm` non re-importa
+  su un volume dati già esistente: chi aveva già uno stack `vaulty-dev` avviato deve
+  ricrearlo con `down -v` o correggere lo stesso campo a mano dalla console admin).
+- Verifica rieseguita dopo entrambe le modifiche: `go build`/`go vet`/`gofmt -l`/
+  `go test -race -count=1 ./...` (con Postgres reale) e `npm test`/`npm run check`/
+  `npm run e2e` tutti verdi.

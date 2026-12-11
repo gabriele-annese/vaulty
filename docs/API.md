@@ -25,8 +25,8 @@ Convenzioni valide ovunque sotto:
 
 | Metodo e path | Guardia | Descrizione |
 |---|---|---|
-| `POST /api/secrets` | sessione + CSRF | Crea un link temporaneo. Body: `{"payload": "v1....", "ttl_seconds": N}` (payload già cifrato lato client, mai testo in chiaro). Risposta: `{"id": "...", "expires_at": "..."}`. Rate limit per IP (`VAULTY_RL_CREATE_RPM`/`BURST`, default 5/min burst 3). |
-| `POST /api/secrets/{id}/reveal` | **nessuna** (D10, deliberato) | Consuma il link: prima lettura riuscita, ogni lettura successiva `404` (one-time). **Sempre POST, mai GET** — una GET verrebbe precaricata da bot di anteprima (Slack/Teams/client email), consumando il segreto prima che il destinatario lo veda. Rate limit per IP (default 20/min burst 10). |
+| `POST /api/secrets` | sessione + CSRF | Crea un link temporaneo. Body: `{"payload": "v1....", "ttl_seconds": N, "burn_after_read": true\|false}` (payload già cifrato lato client, mai testo in chiaro; `burn_after_read` opzionale, **default `true` se assente**). Risposta: `{"id": "...", "expires_at": "..."}`. Rate limit per IP (`VAULTY_RL_CREATE_RPM`/`BURST`, default 5/min burst 3). |
+| `POST /api/secrets/{id}/reveal` | **nessuna** (D10, deliberato) | Consuma il link **se e solo se è stato creato con `burn_after_read:true`** (il default): prima lettura riuscita, ogni lettura successiva `404`. Con `burn_after_read:false` il link resta leggibile più volte, fino alla scadenza naturale (`ttl_seconds`) — vedi `docs/FORMAT.md`. **Sempre POST, mai GET** — una GET verrebbe precaricata da bot di anteprima (Slack/Teams/client email), consumando un segreto one-time prima che il destinatario lo veda. Rate limit per IP (default 20/min burst 10). |
 | `GET /healthz` | nessuna | `200 ok`, fuori da ogni rate limit. Usato anche da `/vaulty --healthcheck` nel container (vedi `docs/DEPLOY.md`). |
 
 ## Sessione e login (BFF Keycloak)

@@ -63,9 +63,11 @@ package redisstore
 
 func New(client *redis.Client) *Store
 
-func (s *Store) Put(ctx context.Context, id, payload string, ttl time.Duration) error
+func (s *Store) Put(ctx context.Context, id, payload string, ttl time.Duration, burnAfterRead bool) error
 func (s *Store) Take(ctx context.Context, id string) (string, error)
 ```
+
+`burnAfterRead` aggiunto in D32 (`.plan/DECISIONS.md`, oltre il perimetro originale di Fase 1): `true` cancella alla prima `Take` riuscita (comportamento di sempre), `false` lascia il segreto leggibile più volte fino al proprio `ttl`. Stesso parametro su `store.Memory.Put` e su `store.Store` (l'interfaccia).
 
 Implementa `store.Store`; stessa semantica di `Memory` (`store.ErrExists`, `store.ErrNotFound`).
 

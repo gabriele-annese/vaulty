@@ -27,7 +27,8 @@ describe('createSecret', () => {
 			expect(headers['X-Vaulty-CSRF']).toBe('il-token-csrf');
 			expect(JSON.parse(init!.body as string)).toEqual({
 				payload: 'v1.abc',
-				ttl_seconds: 86400
+				ttl_seconds: 86400,
+				burn_after_read: true
 			});
 			return new Response(JSON.stringify({ id: 'xyz', expires_at: '2026-01-01T00:00:00Z' }), {
 				status: 201
@@ -39,6 +40,22 @@ describe('createSecret', () => {
 
 		expect(result).toEqual({ id: 'xyz', expiresAt: '2026-01-01T00:00:00Z' });
 		expect(fetchMock).toHaveBeenCalledWith('/api/secrets', expect.any(Object));
+	});
+
+	it('manda burn_after_read:false quando richiesto esplicitamente', async () => {
+		const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+			expect(JSON.parse(init!.body as string)).toEqual({
+				payload: 'v1.abc',
+				ttl_seconds: 86400,
+				burn_after_read: false
+			});
+			return new Response(JSON.stringify({ id: 'xyz', expires_at: '2026-01-01T00:00:00Z' }), {
+				status: 201
+			});
+		});
+		vi.stubGlobal('fetch', fetchMock);
+
+		await createSecret('v1.abc', 86400, false);
 	});
 
 	it('manda una stringa vuota come header CSRF se non c’è una sessione', async () => {

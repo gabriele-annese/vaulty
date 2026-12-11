@@ -9,6 +9,7 @@ import (
 type memEntry struct {
 	payload string
 	expires time.Time
+	burn    bool // vedi il commento su Store.Put in store.go
 }
 
 type Memory struct {
@@ -62,7 +63,7 @@ func (m *Memory) sweep() {
 	}
 }
 
-func (m *Memory) Put(_ context.Context, id, payload string, ttl time.Duration) error {
+func (m *Memory) Put(_ context.Context, id, payload string, ttl time.Duration, burnAfterRead bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -72,6 +73,7 @@ func (m *Memory) Put(_ context.Context, id, payload string, ttl time.Duration) e
 	m.data[id] = memEntry{
 		payload: payload,
 		expires: m.now().Add(ttl),
+		burn:    burnAfterRead,
 	}
 	return nil
 }
@@ -86,12 +88,21 @@ func (m *Memory) Take(_ context.Context, id string) (string, error) {
 	if !exists {
 		return "", ErrNotFound
 	}
-	// Se il segreto esiste lo candellato sempre
-	delete(m.data, id)
 
-	// Controllo se il segreto è scaduto
+	// Scaduto: va comunque rimosso qui (non solo dal sweep periodico, che
+	// potrebbe non essere ancora passato) e trattato come mai esistito.
 	if !m.now().Before(entry.expires) {
+		delete(m.data, id)
 		return "", ErrNotFound
+	}
+
+	// burn=true (il default, vedi Store.Put in store.go): questa è l'unica
+	// lettura che il segreto concederà mai, quindi lo rimuoviamo subito,
+	// prima ancora di restituirlo — stessa garanzia di sempre (T10).
+	// burn=false: il segreto resta leggibile da chiunque abbia il link
+	// finché non scade naturalmente, quindi NON lo rimuoviamo qui.
+	if entry.burn {
+		delete(m.data, id)
 	}
 
 	// Restituisco il payload del segreto

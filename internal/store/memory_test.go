@@ -26,7 +26,7 @@ func TestPutThenTake(t *testing.T) {
 	m, _ := newTestMemory()
 	ctx := context.Background()
 
-	if err := m.Put(ctx, "id1", "v1.abc", time.Minute); err != nil {
+	if err := m.Put(ctx, "id1", "v1.abc", time.Minute, true); err != nil {
 		t.Fatalf("Put: errore inatteso: %v", err)
 	}
 	got, err := m.Take(ctx, "id1")
@@ -42,7 +42,7 @@ func TestTakeOnlyOnce(t *testing.T) {
 	m, _ := newTestMemory()
 	ctx := context.Background()
 
-	_ = m.Put(ctx, "id1", "v1.abc", time.Minute)
+	_ = m.Put(ctx, "id1", "v1.abc", time.Minute, true)
 	_, _ = m.Take(ctx, "id1")
 
 	if _, err := m.Take(ctx, "id1"); !errors.Is(err, ErrNotFound) {
@@ -58,12 +58,47 @@ func TestTakeUnknownID(t *testing.T) {
 	}
 }
 
+// burnAfterRead=false: il segreto deve restare leggibile più volte, non
+// solo alla prima Take — il comportamento opposto di TestTakeOnlyOnce.
+func TestTakeBurnFalseAllowsMultipleReads(t *testing.T) {
+	m, _ := newTestMemory()
+	ctx := context.Background()
+
+	_ = m.Put(ctx, "id1", "v1.abc", time.Minute, false)
+
+	for i := range 3 {
+		got, err := m.Take(ctx, "id1")
+		if err != nil {
+			t.Fatalf("Take #%d: errore inatteso: %v", i+1, err)
+		}
+		if got != "v1.abc" {
+			t.Fatalf("Take #%d: atteso %q, ottenuto %q", i+1, "v1.abc", got)
+		}
+	}
+}
+
+// burnAfterRead=false non significa "per sempre": la scadenza naturale
+// (ttl) resta l'unico limite.
+func TestTakeBurnFalseStillExpires(t *testing.T) {
+	m, clock := newTestMemory()
+	ctx := context.Background()
+
+	_ = m.Put(ctx, "id1", "v1.abc", time.Minute, false)
+	_, _ = m.Take(ctx, "id1") // una lettura non lo consuma...
+
+	clock.Advance(2 * time.Minute) // ...ma il tempo sì
+
+	if _, err := m.Take(ctx, "id1"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("atteso ErrNotFound dopo la scadenza, ottenuto %v", err)
+	}
+}
+
 func TestPutDuplicateID(t *testing.T) {
 	m, _ := newTestMemory()
 	ctx := context.Background()
 
-	_ = m.Put(ctx, "id1", "v1.primo", time.Minute)
-	if err := m.Put(ctx, "id1", "v1.secondo", time.Minute); !errors.Is(err, ErrExists) {
+	_ = m.Put(ctx, "id1", "v1.primo", time.Minute, true)
+	if err := m.Put(ctx, "id1", "v1.secondo", time.Minute, true); !errors.Is(err, ErrExists) {
 		t.Fatalf("atteso ErrExists, ottenuto %v", err)
 	}
 	// Il primo segreto non deve essere stato sovrascritto.
@@ -89,7 +124,7 @@ func TestExpiry(t *testing.T) {
 			m, clock := newTestMemory()
 			ctx := context.Background()
 
-			_ = m.Put(ctx, "id1", "v1.abc", time.Minute)
+			_ = m.Put(ctx, "id1", "v1.abc", time.Minute, true)
 			clock.Advance(c.advance)
 			_, err := m.Take(ctx, "id1")
 
@@ -109,7 +144,7 @@ func TestExpiry(t *testing.T) {
 func TestConcurrentTakeOnlyOneWins(t *testing.T) {
 	m, _ := newTestMemory()
 	ctx := context.Background()
-	_ = m.Put(ctx, "id1", "v1.abc", time.Minute)
+	_ = m.Put(ctx, "id1", "v1.abc", time.Minute, true)
 
 	const readers = 50
 	var (

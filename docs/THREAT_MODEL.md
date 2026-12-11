@@ -1,6 +1,6 @@
 # Threat model — Vaulty
 
-Versione: 0.3 · Ambito: condivisione di segreti e file tramite link temporanei (fase 1),
+Versione: 0.4 · Ambito: condivisione di segreti e file tramite link temporanei (fase 1),
 autenticazione BFF/Keycloak + vault personale/aziendale cifrato lato client (fase 2),
 **e frontend SvelteKit servito dallo stesso processo Go** (fase 3). Le sezioni 1-6
 (T1-T13) descrivono la fase 1 e non sono state modificate nel merito dalla fase 2; le
@@ -8,8 +8,11 @@ minacce T14-T19 e gli aggiornamenti marcati "(fase 2)" sono stati aggiunti quand
 l'autenticazione e il vault sono stati progettati e implementati; T20 e gli
 aggiornamenti marcati "(fase 3)" riguardano il frontend e sono stati aggiunti a lavoro
 concluso, dopo aver verificato il comportamento reale in un browser (non solo i test
-automatici — vedi il perché sotto T6/T20). Il formato crittografico del vault è
-documentato separatamente in `VAULT_FORMAT.md`.
+automatici — vedi il perché sotto T6/T20). **v0.4** aggiunge `burn_after_read`
+(opzionale, default `true`): la garanzia 2 e T2/T10 sono ora condizionali a questa
+scelta, mai al suo default implicito — vedi la sezione 5 (Non-garanzie) per il rischio
+accettato quando è disattivato. Il formato crittografico del vault è documentato
+separatamente in `VAULT_FORMAT.md`.
 
 ## 1. Cosa proteggiamo
 
@@ -55,8 +58,14 @@ documentato separatamente in `VAULT_FORMAT.md`.
 ## 4. Garanzie
 
 1. Il server non vede mai il contenuto in chiaro né la chiave.
-2. Un segreto si legge **una sola volta**, poi viene cancellato.
-3. Ogni segreto **scade** comunque (massimo 7 giorni), anche se nessuno lo legge.
+2. Un segreto si legge **una sola volta**, poi viene cancellato — **a meno che chi lo
+   condivide non scelga esplicitamente il contrario** (`burn_after_read:false`, vedi
+   `docs/FORMAT.md`): in quel caso resta leggibile più volte, ma non più a lungo della
+   garanzia 3 sotto, che non cambia mai. Il default, quando non si scegli nulla, resta
+   la lettura singola.
+3. Ogni segreto **scade** comunque (massimo 7 giorni), anche se nessuno lo legge, **e
+   anche con `burn_after_read:false`**: quella scelta rilassa solo la garanzia 2, non
+   questa.
 4. Un dato cifrato manomesso viene **rifiutato** in decifratura (AES-GCM autenticato).
 5. Il server non rivela se un link è scaduto, già letto o mai esistito.
 
@@ -66,6 +75,7 @@ documentato separatamente in `VAULT_FORMAT.md`.
 - **Server compromesso = JavaScript compromesso.** Chi controlla il server può servire codice che esfiltra le chiavi. Mitigato, non eliminato (vedi T7).
 - **Endpoint compromessi**: malware sul PC di mittente o destinatario è fuori dal nostro controllo.
 - **Dopo la lettura** il destinatario può copiare il segreto ovunque.
+- **Un link creato con `burn_after_read:false` resta leggibile da chiunque lo intercetti, più volte, fino alla scadenza.** È una scelta esplicita di chi condivide (mai il default), pensata per link destinati a più persone o riletti dallo stesso destinatario — ma rinuncia deliberatamente alla mitigazione di T2/T3 per quel singolo link: chi lo intercetta (chat, log di un proxy intermedio, cronologia del browser) ha la stessa finestra di tempo del mittente per leggerlo, non solo un singolo tentativo.
 - **(fase 2) La perdita della passphrase di sblocco del vault è irrecuperabile per design.** Nessun recovery lato server: romperebbe la garanzia zero-knowledge (il server dovrebbe poter in qualche modo decifrare o re-derivare la chiave privata senza conoscere la passphrase, il che è impossibile se la garanzia è reale). Per il vault **personale**, il contenuto è perso per sempre. Per il vault **aziendale**, il contenuto resta accessibile agli altri membri (ogni membro ha un wrap indipendente della stessa chiave di vault); l'utente che ha perso la passphrase va semplicemente ri-aggiunto come un nuovo membro (nuovo onboarding, nuovo wrap) — vedi `VAULT_FORMAT.md`.
 
 ## 6. Minacce e contromisure
@@ -73,7 +83,7 @@ documentato separatamente in `VAULT_FORMAT.md`.
 | # | Minaccia | Contromisura |
 |---|---|---|
 | T1 | Furto del database o dei backup | Solo dati cifrati sul server; le chiavi non vengono mai salvate; i dati scadono da soli |
-| T2 | Link letto da terzi (chat, log, cronologia) | Lettura singola; scadenza breve di default; chiave nel fragment `#`, che non finisce nei log del server; `Referrer-Policy: no-referrer` |
+| T2 | Link letto da terzi (chat, log, cronologia) | Lettura singola **di default** (disattivabile esplicitamente da chi condivide, vedi Non-garanzie — mai il comportamento implicito); scadenza breve di default; chiave nel fragment `#`, che non finisce nei log del server; `Referrer-Policy: no-referrer` |
 | T3 | Bot di anteprima che "bruciano" il link | La pagina non legge il segreto al caricamento: serve un click su "Mostra" |
 | T4 | Indovinare gli ID dei segreti | 128 bit casuali da CSPRNG; rate limiting per IP (token bucket: 20 richieste/min, burst 10, su `reveal` — vedi `internal/api/ratelimit.go`); stessa risposta 404 per ogni caso |
 | T5 | Intercettazione in rete | Solo HTTPS (TLS automatico con Caddy); HSTS |
@@ -81,7 +91,7 @@ documentato separatamente in `VAULT_FORMAT.md`.
 | T7 | Server compromesso che serve JS malevolo | Container non-root, read-only, senza capability; immagini firmate (cosign) e scansionate (Trivy); accesso SSH solo con chiave; CLI come alternativa che non scarica codice dal server |
 | T8 | Supply chain (dipendenze Go/npm, immagini base) | Versioni bloccate (`go.sum`, `package-lock.json`); `govulncheck`, `npm audit`, Dependabot; immagini base distroless con digest fissato |
 | T9 | Abuso del servizio (spam, hosting di malware, DoS) | Limiti di dimensione; rate limiting per IP (token bucket: 5 richieste/min, burst 3, su `create` — vedi `internal/api/ratelimit.go`); in fase 2 creazione solo per utenti autenticati |
-| T10 | Race condition sulla lettura singola (due letture simultanee) | Lettura e cancellazione in un'unica operazione atomica (`GETDEL`) |
+| T10 | Race condition sulla lettura singola (due letture simultanee) | Per i segreti `burn_after_read:true` (il default): lettura e cancellazione in un'unica operazione atomica lato server (uno script Lua `GET`+`DEL` condizionale su Redis, un mutex+map in memoria — vedi `internal/store/redisstore`/`internal/store`). Per `burn_after_read:false` questa minaccia non si applica: più letture sono ammesse per scelta esplicita, non c'è una "singola lettura" da proteggere da una corsa |
 | T11 | Fuga di dati nei log | Nessun log di body, query string o header `Authorization`; il middleware di logging registra solo il pattern della rotta (es. `POST /api/secrets/{id}/reveal`), mai l'URL con l'id reale, più codice di stato e tempi — vedi `internal/api/middleware.go` |
 | T12 | File malevoli condivisi | Il file viene sempre scaricato come allegato, mai mostrato inline; `X-Content-Type-Options: nosniff`; il MIME dichiarato non è fidato. **(fase 3)** Responsabilità confermata essere interamente del frontend: sia `/s/[id]` (link temporanei) sia gli elementi-file del vault personale/aziendale costruiscono sempre un `Blob` locale e un `<a download>`, MAI un render inline (`<img>`, `<iframe>`, navigazione diretta all'URL del blob) — verificato leggendo `web/src/routes/s/[id]/+page.svelte` e i componenti del vault che mostrano un elemento di tipo file |
 | T13 | Errori crittografici (nonce riusato, chiave debole) | Solo primitive standard (Web Crypto, `crypto/cipher`); chiave e nonce sempre da CSPRNG; test vector condivisi tra TS e Go (vedi `FORMAT.md`) |

@@ -69,10 +69,23 @@ https://<host>/s/<id>#<chiave>
 | `payload` | stringa `v1.…` |
 | `created_at` | timestamp |
 | `expires_at` | obbligatorio; massimo 7 giorni |
-| `reads_left` | in v1 sempre `1` |
+| `burn_after_read` | booleano, scelto da chi crea il link (default `true`) — vedi sotto |
 
-Lettura = recupero **e cancellazione atomica** (es. `GETDEL` su Redis, TTL = `expires_at`).
-Un segreto letto, scaduto o inesistente restituisce sempre la **stessa** risposta (`404`), per non rivelare quale dei tre casi si è verificato.
+Chi crea il link decide, al momento della creazione (`POST /api/secrets`, campo opzionale
+`burn_after_read` nel body), cosa succede alla prima lettura riuscita:
+
+- **`true` (default, anche se il campo è assente)**: lettura = recupero **e cancellazione
+  atomica** (es. uno script Lua `GET`+`DEL` condizionale su Redis — vedi
+  `internal/store/redisstore`). Ogni lettura successiva sullo stesso `id` trova il segreto
+  già sparito.
+- **`false`**: il segreto resta leggibile più volte, finché non scade naturalmente
+  (`expires_at`/TTL) — nessuna cancellazione alla lettura. Non è un formato diverso né
+  cambia in alcun modo il payload cifrato: è solo una scelta su COME il server tratta lo
+  stesso blob opaco `v1.…`, non COSA c'è dentro.
+
+In entrambi i casi, un segreto letto-e-consumato, scaduto o mai esistito restituisce sempre
+la **stessa** risposta (`404`), per non rivelare quale dei tre casi si è verificato — questa
+garanzia non cambia in base a `burn_after_read`.
 
 ## Limiti v1
 
@@ -84,7 +97,6 @@ Un segreto letto, scaduto o inesistente restituisce sempre la **stessa** rispost
 
 - `v2`: cifratura a blocchi per file grandi.
 - Passphrase opzionale aggiuntiva (chiave derivata con Argon2id e combinata con quella del link).
-- Più letture consentite (`reads_left > 1`).
 
 Il formato del **vault** (identità utente, chiavi di vault, rotazione) è documentato
 separatamente in `VAULT_FORMAT.md`: usa primitive diverse (X25519, Argon2id) e non è una

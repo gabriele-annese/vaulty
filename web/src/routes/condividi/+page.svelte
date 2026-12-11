@@ -17,6 +17,7 @@
 	} from '#lib/components/ui/card/index.js';
 	import { Alert, AlertTitle, AlertDescription } from '#lib/components/ui/alert/index.js';
 	import { Tabs, TabsList, TabsTrigger, TabsContent } from '#lib/components/ui/tabs/index.js';
+	import { Switch } from '#lib/components/ui/switch/index.js';
 	import { toast } from 'svelte-sonner';
 	import CopyIcon from '@lucide/svelte/icons/copy';
 	import CheckIcon from '@lucide/svelte/icons/check';
@@ -41,6 +42,12 @@
 	] as const;
 	let ttlSeconds = $state<number>(86400); // "1 giorno" selezionato di default
 
+	// Default true: il link si autodistrugge alla prima lettura (comportamento di sempre).
+	// Disattivandolo, il link resta leggibile più volte fino alla scadenza scelta sopra —
+	// l'utente lo fa apposta (per condividerlo con più persone o rileggerlo lui stesso), non è
+	// mai il comportamento implicito: vedi burnAfterRead in #lib/api/secrets.ts.
+	let distruggiAllaLettura = $state(true);
+
 	const MAX_FILE_BYTES = 10 * 1024 * 1024; // 10 MiB — limite dichiarato in docs/FORMAT.md
 	const MAX_TEXT_BYTES = 64 * 1024; // 64 KiB di plaintext — idem
 
@@ -53,6 +60,7 @@
 	// deve sopravvivere più a lungo di questa schermata.
 	let linkCompleto = $state('');
 	let scadenzaScelta = $state('');
+	let distruzioneSceltaPerQuestoLink = $state(true); // congelato al momento della creazione, non legato al valore corrente del form
 	let copiato = $state(false);
 
 	function presetLabel(seconds: number): string {
@@ -100,10 +108,11 @@
 			// fragment di linkCompleto: non viene mai passata altrove, né loggata.
 			const key = generateKey();
 			const payload = await encrypt(plain, key);
-			const { id } = await createSecret(payload, ttlSeconds);
+			const { id } = await createSecret(payload, ttlSeconds, distruggiAllaLettura);
 
 			linkCompleto = `${location.origin}/s/${id}#${exportKey(key)}`;
 			scadenzaScelta = presetLabel(ttlSeconds);
+			distruzioneSceltaPerQuestoLink = distruggiAllaLettura;
 			stato = 'pronto';
 		} catch (err) {
 			console.error('condividi: creazione del segreto fallita', err);
@@ -138,6 +147,7 @@
 		testo = '';
 		fileList = null;
 		ttlSeconds = 86400;
+		distruggiAllaLettura = true;
 		linkCompleto = '';
 		scadenzaScelta = '';
 		erroreForm = '';
@@ -151,8 +161,12 @@
 			<CardHeader>
 				<CardTitle>Condividi un segreto</CardTitle>
 				<CardDescription>
-					Crea un link che si autodistrugge dopo la prima lettura: non appena qualcuno lo apre e
-					ne vede il contenuto, il link smette di funzionare per sempre, anche per te.
+					{#if distruggiAllaLettura}
+						Crea un link che si autodistrugge dopo la prima lettura: non appena qualcuno lo apre
+						e ne vede il contenuto, il link smette di funzionare per sempre, anche per te.
+					{:else}
+						Crea un link che resta leggibile più volte, finché non scade.
+					{/if}
 				</CardDescription>
 			</CardHeader>
 			<CardContent>
@@ -204,10 +218,30 @@
 							{/each}
 						</div>
 						<p class="text-muted-foreground text-sm">
-							In ogni caso, il link smette di funzionare non appena qualcuno lo apre e ne vede il
-							contenuto — non serve aspettare la scadenza.
+							{#if distruggiAllaLettura}
+								In ogni caso, il link smette di funzionare non appena qualcuno lo apre e ne vede
+								il contenuto — non serve aspettare la scadenza.
+							{:else}
+								Con "distruggi dopo la prima lettura" disattivato, il link resta leggibile più
+								volte fino a questa scadenza.
+							{/if}
 						</p>
 					</fieldset>
+
+					<div class="flex items-center justify-between gap-4 rounded-md border p-3">
+						<div class="flex flex-col gap-0.5">
+							<Label for="distruggi-alla-lettura">Distruggi dopo la prima lettura</Label>
+							<p class="text-muted-foreground text-sm">
+								{#if distruggiAllaLettura}
+									Attivo: una sola persona potrà aprire il link.
+								{:else}
+									Disattivato: il link resterà consultabile da chiunque lo abbia, fino alla
+									scadenza.
+								{/if}
+							</p>
+						</div>
+						<Switch id="distruggi-alla-lettura" bind:checked={distruggiAllaLettura} />
+					</div>
 
 					{#if erroreForm}
 						<Alert variant="destructive">
@@ -227,9 +261,13 @@
 			<CardHeader>
 				<CardTitle>Il link è pronto</CardTitle>
 				<CardDescription>
-					Il link funziona una sola volta: appena viene aperto e il contenuto viene mostrato,
-					smette di funzionare per chiunque, incluso tu se lo riapri. Resterà disponibile al
-					massimo per {scadenzaScelta}, ma solo se nessuno lo apre prima.
+					{#if distruzioneSceltaPerQuestoLink}
+						Il link funziona una sola volta: appena viene aperto e il contenuto viene mostrato,
+						smette di funzionare per chiunque, incluso tu se lo riapri. Resterà disponibile al
+						massimo per {scadenzaScelta}, ma solo se nessuno lo apre prima.
+					{:else}
+						Il link resterà consultabile più volte, da chiunque lo abbia, per {scadenzaScelta}.
+					{/if}
 				</CardDescription>
 			</CardHeader>
 			<CardContent>

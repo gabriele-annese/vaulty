@@ -35,7 +35,7 @@ func TestPutThenTake(t *testing.T) {
 	st, _ := newTestStore(t)
 	ctx := context.Background()
 
-	if err := st.Put(ctx, "id1", "v1.abc", time.Minute); err != nil {
+	if err := st.Put(ctx, "id1", "v1.abc", time.Minute, true); err != nil {
 		t.Fatalf("Put: errore inatteso: %v", err)
 	}
 	got, err := st.Take(ctx, "id1")
@@ -51,7 +51,7 @@ func TestTakeOnlyOnce(t *testing.T) {
 	st, _ := newTestStore(t)
 	ctx := context.Background()
 
-	_ = st.Put(ctx, "id1", "v1.abc", time.Minute)
+	_ = st.Put(ctx, "id1", "v1.abc", time.Minute, true)
 	_, _ = st.Take(ctx, "id1")
 
 	if _, err := st.Take(ctx, "id1"); !errors.Is(err, store.ErrNotFound) {
@@ -67,12 +67,49 @@ func TestTakeUnknownID(t *testing.T) {
 	}
 }
 
+// burnAfterRead=false: il segreto deve restare leggibile più volte, non
+// solo alla prima Take — il comportamento opposto di TestTakeOnlyOnce.
+// Verifica anche che takeScript (lo script Lua di Take) sappia distinguere
+// correttamente le due modalità sullo STESSO backend Redis.
+func TestTakeBurnFalseAllowsMultipleReads(t *testing.T) {
+	st, _ := newTestStore(t)
+	ctx := context.Background()
+
+	_ = st.Put(ctx, "id1", "v1.abc", time.Minute, false)
+
+	for i := range 3 {
+		got, err := st.Take(ctx, "id1")
+		if err != nil {
+			t.Fatalf("Take #%d: errore inatteso: %v", i+1, err)
+		}
+		if got != "v1.abc" {
+			t.Fatalf("Take #%d: atteso %q, ottenuto %q", i+1, "v1.abc", got)
+		}
+	}
+}
+
+// burnAfterRead=false non significa "per sempre": la scadenza impostata da
+// SetNX in Put (mai toccata da Take) resta l'unico limite.
+func TestTakeBurnFalseStillExpires(t *testing.T) {
+	st, mr := newTestStore(t)
+	ctx := context.Background()
+
+	_ = st.Put(ctx, "id1", "v1.abc", time.Minute, false)
+	_, _ = st.Take(ctx, "id1") // una lettura non lo consuma...
+
+	mr.FastForward(2 * time.Minute) // ...ma il tempo sì
+
+	if _, err := st.Take(ctx, "id1"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("atteso ErrNotFound dopo la scadenza, ottenuto %v", err)
+	}
+}
+
 func TestPutDuplicateID(t *testing.T) {
 	st, _ := newTestStore(t)
 	ctx := context.Background()
 
-	_ = st.Put(ctx, "id1", "v1.primo", time.Minute)
-	if err := st.Put(ctx, "id1", "v1.secondo", time.Minute); !errors.Is(err, store.ErrExists) {
+	_ = st.Put(ctx, "id1", "v1.primo", time.Minute, true)
+	if err := st.Put(ctx, "id1", "v1.secondo", time.Minute, true); !errors.Is(err, store.ErrExists) {
 		t.Fatalf("atteso ErrExists, ottenuto %v", err)
 	}
 	// Il primo segreto non deve essere stato sovrascritto.
@@ -101,7 +138,7 @@ func TestExpiry(t *testing.T) {
 			st, mr := newTestStore(t)
 			ctx := context.Background()
 
-			_ = st.Put(ctx, "id1", "v1.abc", time.Minute)
+			_ = st.Put(ctx, "id1", "v1.abc", time.Minute, true)
 			mr.FastForward(c.advance)
 			_, err := st.Take(ctx, "id1")
 
@@ -117,13 +154,13 @@ func TestExpiry(t *testing.T) {
 
 // Il test più importante per la sicurezza: 50 goroutine provano a leggere
 // lo stesso segreto nello stesso momento. Deve riuscirci UNA sola, perché
-// GetDel (GETDEL su Redis) è atomico lato server.
+// takeScript (GET+DEL condizionale in un solo EVAL) è atomico lato server.
 // Lancialo con -race per far controllare a Go anche gli accessi concorrenti
 // al client Redis.
 func TestConcurrentTakeOnlyOneWins(t *testing.T) {
 	st, _ := newTestStore(t)
 	ctx := context.Background()
-	_ = st.Put(ctx, "id1", "v1.abc", time.Minute)
+	_ = st.Put(ctx, "id1", "v1.abc", time.Minute, true)
 
 	const readers = 50
 	var (

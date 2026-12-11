@@ -20,12 +20,23 @@ const GENERIC_ERROR = "Non è stato possibile completare la richiesta. Riprova p
  * e deciso per quanti secondi deve restare disponibile: il server non applica alcun default se
  * ttlSeconds è assente o zero, quindi la UI deve mandarne sempre uno valido.
  *
+ * burnAfterRead decide cosa succede alla prima apertura del link: true (il default, se omesso)
+ * distrugge il segreto appena viene letto con successo — ogni apertura successiva vede un
+ * errore identico a quella di un link scaduto o mai esistito (internal/api/secrets.go non
+ * distingue mai i tre casi). false lo lascia leggibile più volte, fino alla scadenza naturale
+ * (ttlSeconds) — comodo per condividerlo con più persone, ma più rischioso: chi intercetta il
+ * link può rileggerlo quante volte vuole prima della scadenza.
+ *
  * Richiede una sessione autenticata (D10): l'header X-Vaulty-CSRF viene preso da
  * session.user.csrf_token. Se session.user è null la richiesta arriva comunque al server e
  * fallisce con 401 — qui non lo preveniamo, perché è compito della guardia di sessione in
  * +layout.ts impedire di raggiungere questa funzione senza un utente autenticato.
  */
-export async function createSecret(payload: string, ttlSeconds: number): Promise<CreateSecretResult> {
+export async function createSecret(
+	payload: string,
+	ttlSeconds: number,
+	burnAfterRead: boolean = true
+): Promise<CreateSecretResult> {
 	let res: Response;
 	try {
 		res = await fetch('/api/secrets', {
@@ -35,7 +46,7 @@ export async function createSecret(payload: string, ttlSeconds: number): Promise
 				'Content-Type': 'application/json',
 				'X-Vaulty-CSRF': session.user?.csrf_token ?? ''
 			},
-			body: JSON.stringify({ payload, ttl_seconds: ttlSeconds })
+			body: JSON.stringify({ payload, ttl_seconds: ttlSeconds, burn_after_read: burnAfterRead })
 		});
 	} catch (err) {
 		console.error('createSecret: richiesta di rete fallita', err);
