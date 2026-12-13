@@ -24,6 +24,7 @@ services:
       - "443:443/udp" # HTTP/3
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy/pages:/srv/caddy-pages:ro
       - vaulty-caddy-data:/data
       - vaulty-caddy-config:/config
     environment:

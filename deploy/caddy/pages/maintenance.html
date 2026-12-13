@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="robots" content="noindex" />
+<title>Vaulty — Manutenzione</title>
+<!--
+	Pagina statica servita direttamente da Caddy (vedi ../Caddyfile, blocco
+	handle_errors su 502/503/504) quando il servizio "app" non risponde: in
+	quel momento il container Go potrebbe essere fermo o in fase di avvio,
+	quindi questa pagina non può dipendere da lui per niente — nessuna
+	chiamata fetch, nessun asset esterno, solo HTML+CSS inline. I valori
+	OKLCH sotto sono copiati da web/src/app.css (stesso brand, tema scuro)
+	per restare coerenti con l'app vera quando torna su.
+-->
+<style>
+	:root {
+		color-scheme: light dark;
+		--background: oklch(1 0 0);
+		--foreground: oklch(14.5% 0 none);
+		--muted-foreground: oklch(43.9% 0 none);
+		--primary: oklch(55.3% 0.195 38.402);
+		--border: oklch(92.2% 0 none);
+	}
+	@media (prefers-color-scheme: dark) {
+		:root {
+			--background: oklch(14.5% 0 none);
+			--foreground: oklch(98.5% 0 none);
+			--muted-foreground: oklch(70.8% 0 none);
+			--primary: oklch(70.5% 0.213 47.604);
+			--border: oklch(26.9% 0 none);
+		}
+	}
+	* { box-sizing: border-box; }
+	body {
+		margin: 0;
+		min-height: 100vh;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		gap: 1.5rem;
+		padding: 1.5rem;
+		text-align: center;
+		background: var(--background);
+		color: var(--foreground);
+		font-family:
+			ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+	}
+	.icon {
+		width: 3rem;
+		height: 3rem;
+		color: var(--primary);
+		animation: pulse 2.5s ease-in-out infinite;
+	}
+	@keyframes pulse {
+		0%, 100% { opacity: 1; }
+		50% { opacity: 0.45; }
+	}
+	h1 { margin: 0; font-size: 1.75rem; font-weight: 600; }
+	p.lead { margin: 0; max-width: 28rem; color: var(--muted-foreground); }
+	blockquote {
+		margin: 0;
+		max-width: 24rem;
+		font-size: 0.9rem;
+		font-style: italic;
+		color: var(--muted-foreground);
+	}
+	blockquote footer { margin-top: 0.25rem; font-style: normal; }
+	.dot {
+		display: inline-block;
+		width: 0.5rem;
+		height: 0.5rem;
+		border-radius: 50%;
+		background: var(--primary);
+		animation: pulse 1.4s ease-in-out infinite;
+	}
+	.dot:nth-child(2) { animation-delay: 0.2s; }
+	.dot:nth-child(3) { animation-delay: 0.4s; }
+	.dots { display: flex; gap: 0.35rem; }
+</style>
+</head>
+<body>
+	<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+		<rect x="4" y="11" width="16" height="9" rx="2" />
+		<path d="M8 11V7a4 4 0 0 1 8 0v4" />
+		<circle cx="12" cy="15.5" r="1.25" fill="currentColor" stroke="none" />
+	</svg>
+
+	<div>
+		<h1>Il vault è temporaneamente chiuso.</h1>
+		<p class="lead">Stiamo facendo manutenzione. I vostri segreti restano al sicuro — torneremo a breve.</p>
+	</div>
+
+	<div class="dots" aria-hidden="true">
+		<span class="dot"></span><span class="dot"></span><span class="dot"></span>
+	</div>
+
+	<blockquote>
+		«Tutto scorre, nulla resta.»
+		<footer>— Eraclito</footer>
+	</blockquote>
+</body>
+</html>

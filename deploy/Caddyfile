@@ -23,4 +23,16 @@
 	handle {
 		reverse_proxy app:8080
 	}
+
+	# Se "app" non risponde (fermo per un deploy, non ancora healthy al primo
+	# avvio, ...) reverse_proxy fa fallire la richiesta con 502/503/504:
+	# serviamo la pagina statica invece del pagina d'errore grezza di Caddy.
+	# Vedi pages/maintenance.html — nessuna dipendenza da "app", per costruzione.
+	handle_errors {
+		@upstream_down expression {http.error.status_code} in [502, 503, 504]
+		rewrite @upstream_down /maintenance.html
+		file_server {
+			root /srv/caddy-pages
+		}
+	}
 }
