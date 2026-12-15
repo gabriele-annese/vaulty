@@ -88,6 +88,13 @@ func main() {
 
 	sessions := auth.NewRedisSessionStore(redisClient, "vaulty:")
 
+	// Repository condivisi tra internal/auth (sotto, via l'hook
+	// OnCompanyMembershipChange) e internal/vault (vaultSrv, più sotto):
+	// stessa istanza, non due connessioni/wrapper separati verso le stesse
+	// tabelle Postgres.
+	vaultsRepo := pg.NewVaults(pgPool)
+	membersRepo := pg.NewMembers(pgPool)
+
 	// Scelta dello store dei SEGRETI: la condizione è già stata validata in
 	// loadConfig() (un valore diverso da "memory"/"redis" fa fallire
 	// l'avvio prima di arrivare qui), quindi questo switch non ha bisogno
@@ -142,14 +149,47 @@ func main() {
 		PublicBaseURL: cfg.PublicBaseURL,
 		MaxUsers:      cfg.MaxUsers,
 		SessionTTL:    cfg.SessionTTL,
-	}, auth.Options{Logger: logger})
+	}, auth.Options{
+		Logger: logger,
+
+		// Sincronizza la membership LOGICA del vault aziendale
+		// (vault_members, usata da internal/vault/company.go) con
+		// l'appartenenza al gruppo Keycloak /azienda appena risolta dal
+		// login: vedi il commento su Options.OnCompanyMembershipChange in
+		// internal/auth/types.go per il bug che questo colma (un membro
+		// aziendale nuovo poteva autenticarsi e vedere il pulsante "Attiva
+		// il vault aziendale", ma l'attivazione falliva sempre perché
+		// nessun codice di produzione popolava mai vault_members).
+		OnCompanyMembershipChange: func(ctx context.Context, userID string, isCompanyMember bool) error {
+			v, err := vaultsRepo.EnsureCompany(ctx)
+			if err != nil {
+				return fmt.Errorf("EnsureCompany: %w", err)
+			}
+			if isCompanyMember {
+				if err := membersRepo.AddLogicalMember(ctx, v.ID, userID, ""); err != nil {
+					return fmt.Errorf("AddLogicalMember: %w", err)
+				}
+				return nil
+			}
+			// Rimosso dal gruppo /azienda: tolto anche dai membri logici.
+			// Questo NON revoca da solo l'accesso crittografico già
+			// stabilito (vedi "Rotazione della chiave del vault aziendale"
+			// in docs/AMMINISTRAZIONE.md — serve un'azione esplicita di un
+			// collega rimasto), ma evita che un ex membro compaia ancora
+			// nella lista "Membri" o possa essere ri-abilitato per errore.
+			if err := membersRepo.RemoveLogicalMember(ctx, v.ID, userID); err != nil {
+				return fmt.Errorf("RemoveLogicalMember: %w", err)
+			}
+			return nil
+		},
+	})
 
 	// --- internal/vault: route HTTP vault/elementi/membership/rotazione,
 	// sopra i repository Postgres reali. ---
 	vaultSrv := vault.New(
-		pg.NewVaults(pgPool),
+		vaultsRepo,
 		pg.NewUserKeys(pgPool),
-		pg.NewMembers(pgPool),
+		membersRepo,
 		pg.NewKeys(pgPool),
 		pg.NewItems(pgPool),
 		pg.NewAudit(pgPool),

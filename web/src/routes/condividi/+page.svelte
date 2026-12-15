@@ -220,10 +220,13 @@
 						</p>
 					</fieldset>
 
-					<div class="flex items-center gap-2">
+					<label
+						for="distruggi-alla-lettura"
+						class="group/field-label hover:bg-muted -mx-2 -my-1 flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 transition-colors"
+					>
 						<FlameIcon class="text-muted-foreground size-4 shrink-0" />
 						<div class="flex min-w-0 flex-1 flex-col gap-0.5">
-							<Label for="distruggi-alla-lettura">Distruggi dopo la prima lettura</Label>
+							<span class="text-sm leading-none font-medium">Distruggi dopo la prima lettura</span>
 							<p class="text-muted-foreground text-sm">
 								{#if distruggiAllaLettura}
 									Attivo: una sola persona potrà aprire il link.
@@ -233,8 +236,12 @@
 								{/if}
 							</p>
 						</div>
-						<Switch id="distruggi-alla-lettura" bind:checked={distruggiAllaLettura} />
-					</div>
+						<Switch
+						id="distruggi-alla-lettura"
+						aria-label="Distruggi dopo la prima lettura"
+						bind:checked={distruggiAllaLettura}
+					/>
+					</label>
 
 					{#if erroreForm}
 						<Alert variant="destructive">

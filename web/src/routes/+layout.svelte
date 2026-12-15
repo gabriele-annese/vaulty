@@ -1,11 +1,12 @@
 <script lang="ts">
 	import '../app.css';
-	import favicon from '#lib/assets/favicon.svg';
+	import favicon from '#lib/assets/favicon.png';
 	import type { LayoutProps } from './$types';
 	import { onMount } from 'svelte';
 	import { ModeWatcher } from 'mode-watcher';
 	import { Toaster } from '#lib/components/ui/sonner/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
+	import Mascot from '#lib/components/mascot.svelte';
 	import { session } from '#lib/state/session.svelte.ts';
 
 	let { children }: LayoutProps = $props();
@@ -21,7 +22,7 @@
 </script>
 
 <svelte:head>
-	<link rel="icon" href={favicon} />
+	<link rel="icon" type="image/png" href={favicon} />
 </svelte:head>
 
 <!-- disableHeadScriptInjection: OBBLIGATORIO con la nostra CSP script-src 'self' senza nonce
@@ -40,7 +41,10 @@
 {#if session.status === 'authenticated'}
 	<header class="border-b">
 		<nav class="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-3 px-4 py-3">
-			<a href="/condividi" class="text-sm font-semibold">Vaulty</a>
+			<a href="/condividi" class="inline-flex items-center gap-1.5 text-sm font-semibold">
+				<Mascot variant="bust" class="size-6" />
+				Vaulty
+			</a>
 			<div class="flex flex-wrap items-center gap-4 text-sm">
 				<a href="/condividi" class="text-muted-foreground hover:text-foreground">Condividi</a>
 				<a href="/vault" class="text-muted-foreground hover:text-foreground">Vault</a>
@@ -62,7 +66,10 @@
 {:else if session.status === 'anonymous'}
 	<header class="border-b">
 		<nav class="mx-auto max-w-4xl px-4 py-3">
-			<span class="text-sm font-semibold">Vaulty</span>
+			<span class="inline-flex items-center gap-1.5 text-sm font-semibold">
+				<Mascot variant="bust" class="size-6" />
+				Vaulty
+			</span>
 		</nav>
 	</header>
 {/if}

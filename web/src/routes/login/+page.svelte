@@ -6,6 +6,7 @@
 	// quell'URL come una rotta interna e non funzionerebbe.
 	import { goto } from '$app/navigation';
 	import { Button } from '#lib/components/ui/button/index.ts';
+	import Mascot from '#lib/components/mascot.svelte';
 	import { session } from '#lib/state/session.svelte.ts';
 
 	// Chi arriva qui con una sessione già attiva (bookmark, tab rimasta apera da prima, …) non
@@ -22,6 +23,8 @@
 </script>
 
 <div class="flex min-h-[70vh] flex-col items-center justify-center gap-6 text-center">
+	<Mascot variant="full" class="h-40 w-auto sm:h-56" />
+
 	<div class="flex flex-col gap-2">
 		<h1 class="text-3xl font-semibold">Vaulty</h1>
 		<p class="max-w-md text-muted-foreground">

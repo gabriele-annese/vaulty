@@ -9,6 +9,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '#lib/components/ui/card/index.js';
 	import { Alert, AlertTitle, AlertDescription } from '#lib/components/ui/alert/index.js';
+	import Mascot from '#lib/components/mascot.svelte';
 	import { toast } from 'svelte-sonner';
 	import { decrypt, importKey, type Plain } from '#lib/crypto/crypto.js';
 	import { revealSecret } from '#lib/api/secrets.js';
@@ -148,13 +149,16 @@
 					</Button>
 				</div>
 			{:else if stato === 'non-disponibile'}
-				<Alert variant="destructive">
-					<AlertTitle>Questo link non è più disponibile</AlertTitle>
-					<AlertDescription>
-						Potrebbe essere già stato usato, essere scaduto o non essere mai esistito. Chiedi a
-						chi te l'ha mandato di condividerlo di nuovo.
-					</AlertDescription>
-				</Alert>
+				<div class="flex flex-col items-center gap-3">
+					<Mascot variant="bust" mood="sad" class="h-20 w-auto" />
+					<Alert variant="destructive">
+						<AlertTitle>Questo link non è più disponibile</AlertTitle>
+						<AlertDescription>
+							Potrebbe essere già stato usato, essere scaduto o non essere mai esistito. Chiedi a
+							chi te l'ha mandato di condividerlo di nuovo.
+						</AlertDescription>
+					</Alert>
+				</div>
 			{:else if stato === 'errore-rete'}
 				<div class="flex flex-col gap-3">
 					<Alert variant="destructive">

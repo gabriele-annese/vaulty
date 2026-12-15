@@ -46,12 +46,45 @@ type Config struct {
 	SessionTTL time.Duration
 }
 
-// Options raccoglie la configurazione trasversale (oggi solo il logger).
-// Stesso pattern di internal/api.Options: se Logger è nil, New risolve a
-// slog.Default() una volta, così nessun handler deve mai controllare "è
-// nil?" prima di loggare.
+// Options raccoglie la configurazione trasversale (logger, hook verso altri
+// package). Stesso pattern di internal/api.Options: se Logger è nil, New
+// risolve a slog.Default() una volta, così nessun handler deve mai
+// controllare "è nil?" prima di loggare.
 type Options struct {
 	Logger *slog.Logger
+
+	// OnCompanyMembershipChange, se non nil, viene invocato da handleCallback
+	// dopo ogni login riuscito, con lo stato AGGIORNATO di IsCompanyMember
+	// appena risolto da provisionUser (vedi il commento lì: il gruppo
+	// Keycloak /azienda può cambiare tra un login e l'altro, e questa è
+	// l'unica occasione in cui questo package lo viene a sapere).
+	//
+	// Questo package non può dipendere da internal/vault (è vero il
+	// contrario: vault importa auth.Session) — quindi non può chiamare
+	// direttamente MembershipRepo.AddLogicalMember/RemoveLogicalMember per
+	// sincronizzare la membership LOGICA del vault aziendale (vault_members)
+	// con quella Keycloak. L'hook è il punto d'iniezione che chi assembla il
+	// server finale (cmd/server/main.go) usa per colmare quel confine senza
+	// creare un ciclo di importazione.
+	//
+	// Bug reale che questo hook risolve: senza di esso, NESSUN codice di
+	// produzione chiamava mai AddLogicalMember — un utente nuovo nel gruppo
+	// /azienda su Keycloak risultava "membro aziendale" per la sessione
+	// (Session.IsCompanyMember, superava quindi RequireCompanyMember e vedeva
+	// il pulsante "Attiva il vault aziendale"), ma falliva poi
+	// nell'attivazione vera e propria: internal/vault/company.go::putMemberKey
+	// controlla ANCHE MembershipRepo.IsLogicalMember (membro di
+	// vault_members), che restava sempre vuoto. I soli chiamanti esistenti di
+	// AddLogicalMember prima di questo fix erano test che lo simulavano
+	// direttamente sul fake, mascherando la lacuna (vedi il commento su
+	// addCompanyMember in internal/vault/vault_test.go).
+	//
+	// Un errore ritornato da questo hook viene solo loggato: la sincronizzazione
+	// della membership del vault aziendale è un effetto collaterale del
+	// login, non una precondizione per autenticarsi — un Postgres instabile
+	// non deve impedire a NESSUN utente di accedere solo perché questo passo
+	// secondario è fallito per uno in particolare.
+	OnCompanyMembershipChange func(ctx context.Context, userID string, isCompanyMember bool) error
 }
 
 // DefaultOptions ritorna le Options di default (logger di default del

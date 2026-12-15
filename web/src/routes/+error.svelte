@@ -6,22 +6,33 @@
 	// quel "chi mostrare" quando il router stesso non trova nessuna rotta corrispondente.
 	import { page } from '$app/state';
 	import { Button } from '#lib/components/ui/button/index.ts';
+	import Mascot from '#lib/components/mascot.svelte';
 
 	const isNotFound = $derived(page.status === 404);
+
+	// Citazioni reali e verificabili sul tema segreto/silenzio/impermanenza — non inventate,
+	// per restare attribuibili. Una scelta a caso per montaggio della pagina (non reattiva:
+	// resta ferma finché l'utente non ricarica o rinavighiano qui un'altra volta), così la
+	// pagina di errore non mostra sempre la stessa identica frase.
+	const quotes = [
+		{ text: 'Chi parla non sa, chi sa non parla.', author: 'Lao Tzu', source: 'Tao Te Ching' },
+		{
+			text: 'Tre persone possono mantenere un segreto, se due di loro sono morte.',
+			author: 'Benjamin Franklin',
+			source: "Poor Richard's Almanack"
+		},
+		{ text: 'Non ci si bagna due volte nello stesso fiume.', author: 'Eraclito' },
+		{
+			text: 'Non spiegarti mai: chi ti è amico non ne ha bisogno, chi non lo è non ti crederà comunque.',
+			author: 'Elbert Hubbard'
+		},
+		{ text: 'Un segreto detto a uno solo non è già più un segreto.', author: 'Proverbio' }
+	];
+	const quote = quotes[Math.floor(Math.random() * quotes.length)];
 </script>
 
 <div class="flex min-h-[70vh] flex-col items-center justify-center gap-6 text-center">
-	<svg
-		class="text-muted-foreground size-12"
-		viewBox="0 0 24 24"
-		fill="none"
-		stroke="currentColor"
-		stroke-width="1.5"
-	>
-		<rect x="4" y="11" width="16" height="9" rx="2" />
-		<path d="M8 11V7a4 4 0 0 1 8 0v4" />
-		<circle cx="12" cy="15.5" r="1.25" fill="currentColor" stroke="none" />
-	</svg>
+	<Mascot variant="full" mood="sad" mirror class="h-28 w-auto sm:h-36" />
 
 	<div class="flex flex-col gap-2">
 		<h1 class="text-3xl font-semibold">
@@ -35,8 +46,10 @@
 	</div>
 
 	<blockquote class="text-muted-foreground max-w-sm text-sm italic">
-		«Chi parla non sa, chi sa non parla.»
-		<footer class="mt-1 not-italic">— Lao Tzu, <cite>Tao Te Ching</cite></footer>
+		«{quote.text}»
+		<footer class="mt-1 not-italic">
+			— {quote.author}{#if quote.source}, <cite>{quote.source}</cite>{/if}
+		</footer>
 	</blockquote>
 
 	<Button href="/" size="lg">Torna alla home</Button>

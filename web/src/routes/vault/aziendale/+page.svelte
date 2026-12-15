@@ -61,6 +61,7 @@
 	import VaultToolbar from '#lib/components/vault/vault-toolbar.svelte';
 	import FolderDialog, { type ParentOption } from '#lib/components/vault/folder-dialog.svelte';
 	import BrowseEntry from '#lib/components/vault/browse-entry.svelte';
+	import Mascot from '#lib/components/mascot.svelte';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
 
@@ -878,15 +879,20 @@
 								Caricamento in corso…
 							</div>
 						{:else if browsed.length === 0}
-							<p class="text-muted-foreground py-8 text-center text-sm">
-								{#if search.trim() !== ''}
+							{#if search.trim() !== ''}
+								<p class="text-muted-foreground py-8 text-center text-sm">
 									Nessun risultato per questa ricerca.
-								{:else if currentFolderId !== null}
-									Questa cartella è vuota.
-								{:else}
-									Non c'è ancora nulla di condiviso. Usa "Nuovo elemento" per iniziare.
-								{/if}
-							</p>
+								</p>
+							{:else if currentFolderId !== null}
+								<p class="text-muted-foreground py-8 text-center text-sm">Questa cartella è vuota.</p>
+							{:else}
+								<div class="flex flex-col items-center gap-2 py-8">
+									<Mascot variant="bust" mood="muted" class="h-16 w-auto" />
+									<p class="text-muted-foreground text-center text-sm">
+										Non c'è ancora nulla di condiviso. Usa "Nuovo elemento" per iniziare.
+									</p>
+								</div>
+							{/if}
 						{:else if viewMode === 'list'}
 							<ul class="flex flex-col divide-y divide-border">
 								{#each browsed as entry (entry.kind === 'folder' ? entry.node.id : entry.entry.item.id)}

@@ -54,6 +54,9 @@ type Server struct {
 	// ancora pronto, piuttosto che bloccare l'intero processo all'avvio.
 	providerMu sync.Mutex
 	provider   *oidc.Provider
+
+	// onCompanyMembershipChange: vedi il commento su Options.OnCompanyMembershipChange.
+	onCompanyMembershipChange func(ctx context.Context, userID string, isCompanyMember bool) error
 }
 
 // New costruisce il Server. Firma fissata da CONTRACTS.md: altri due task
@@ -78,11 +81,12 @@ func New(sessions SessionStore, users UserRepo, cfg Config, opts Options) *Serve
 	}
 
 	return &Server{
-		sessions: sessions,
-		users:    users,
-		cfg:      cfg,
-		logger:   logger,
-		pending:  pending,
+		sessions:                  sessions,
+		users:                     users,
+		cfg:                       cfg,
+		logger:                    logger,
+		pending:                   pending,
+		onCompanyMembershipChange: opts.OnCompanyMembershipChange,
 	}
 }
 
@@ -363,6 +367,16 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 		s.logger.Error("callback: provisioning utente fallito", "err_type", errorType(err))
 		writeErr(w, http.StatusInternalServerError, "errore interno")
 		return
+	}
+
+	// Vedi il commento su Options.OnCompanyMembershipChange: effetto
+	// collaterale del login, non una precondizione per autenticarsi — un
+	// suo fallimento viene solo loggato, mai propagato come errore del
+	// login stesso.
+	if s.onCompanyMembershipChange != nil {
+		if err := s.onCompanyMembershipChange(ctx, user.ID, user.IsCompanyMember); err != nil {
+			s.logger.Error("callback: sincronizzazione membership vault aziendale fallita", "err_type", errorType(err))
+		}
 	}
 
 	// Rotazione del sid (anti session-fixation): se il browser porta GIÀ

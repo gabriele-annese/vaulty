@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="vaulty-mascotte.jpeg" alt="Vaulty mascot" width="280">
+</p>
+
 # Vaulty
 
 Vault self-hosted **zero-knowledge** per team piccoli (≤20 persone):
