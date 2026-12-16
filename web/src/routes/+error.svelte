@@ -35,7 +35,7 @@
 	<Mascot variant="full" mood="sad" mirror class="h-28 w-auto sm:h-36" />
 
 	<div class="flex flex-col gap-2">
-		<h1 class="text-3xl font-semibold">
+		<h1 class="text-3xl font-bold tracking-tight">
 			{isNotFound ? 'Questo segreto non esiste (più).' : 'Qualcosa è andato storto.'}
 		</h1>
 		<p class="text-muted-foreground max-w-md">

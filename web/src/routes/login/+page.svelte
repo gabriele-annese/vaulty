@@ -26,7 +26,7 @@
 	<Mascot variant="full" class="h-40 w-auto sm:h-56" />
 
 	<div class="flex flex-col gap-2">
-		<h1 class="text-3xl font-semibold">Vaulty</h1>
+		<h1 class="text-3xl font-bold tracking-tight">Vaulty</h1>
 		<p class="max-w-md text-muted-foreground">
 			Condividi segreti che si autodistruggono dopo la lettura, e tieni le password del tuo
 			team in un vault cifrato.

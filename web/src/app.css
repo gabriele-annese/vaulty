@@ -13,7 +13,10 @@
    principali, focus, vedi --ring); errori (--destructive) in rosso, un
    colore distinto dall'accento come richiesto dal brief. */
 :root {
-	--radius: 0.625rem;
+	/* 0.5rem, non il default shadcn 0.625rem: angoli leggermente più netti, da "lastra
+	   lavorata" — una lastra d'acciaio invece di una card SaaS arrotondata. Un solo token,
+	   si propaga a --radius-sm/md/lg/xl (sotto, @theme inline) e quindi a ogni componente. */
+	--radius: 0.5rem;
 
 	--background: oklch(1 0 0);
 	--foreground: oklch(14.5% 0 none);

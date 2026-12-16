@@ -1,40 +1,26 @@
-<script lang="ts" module>
-	import { tv, type VariantProps } from "tailwind-variants";
-
-	export const tabsListVariants = tv({
-		base: "rounded-lg p-[3px] group-data-horizontal/tabs:h-9 data-[variant=line]:rounded-none group/tabs-list inline-flex w-fit items-center justify-center text-muted-foreground group-data-vertical/tabs:h-fit group-data-vertical/tabs:flex-col",
-		variants: {
-			variant: {
-				default: "bg-muted",
-				line: "gap-1 bg-transparent",
-			},
-		},
-		defaultVariants: {
-			variant: "default",
-		},
-	});
-
-	export type TabsListVariant = VariantProps<typeof tabsListVariants>["variant"];
-</script>
-
 <script lang="ts">
 	import { Tabs as TabsPrimitive } from "bits-ui";
 	import { cn } from "#lib/utils.js";
 
 	let {
 		ref = $bindable(null),
-		variant = "default",
 		class: className,
 		...restProps
-	}: TabsPrimitive.ListProps & {
-		variant?: TabsListVariant;
-	} = $props();
+	}: TabsPrimitive.ListProps = $props();
 </script>
 
+<!--
+	Una sola riga sottile (border-b), non più il contenitore a pillola di prima: quello
+	imponeva larghezza uguale a ogni etichetta (vedi tabs-trigger.svelte), un disegno adatto a
+	poche etichette brevi e simili, non a "Elementi / Membri / Rinnovo della chiave" — tre
+	lunghezze molto diverse. Qui ogni trigger occupa solo lo spazio del proprio testo.
+-->
 <TabsPrimitive.List
 	bind:ref
 	data-slot="tabs-list"
-	data-variant={variant}
-	class={cn(tabsListVariants({ variant }), className)}
+	class={cn(
+		"group/tabs-list inline-flex w-full items-center gap-6 border-b border-border text-muted-foreground",
+		className
+	)}
 	{...restProps}
 />
