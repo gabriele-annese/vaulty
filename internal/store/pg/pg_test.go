@@ -442,3 +442,137 @@ func TestIntegration(t *testing.T) {
 		t.Fatalf("StartRotation concorrente: la chiamata vincente doveva ottenere la versione 1 (prima in assoluto per questo vault), viste: %v", seen)
 	}
 }
+
+// TestMembersSetRole_ConcurrentDemoteLastAdmin è la regressione diretta
+// della finestra di corsa che SetRole chiude con il lock "FOR UPDATE" su
+// tutte le righe vault_members del vault (vedi il commento su SetRole in
+// members.go, D38 in .plan/DECISIONS.md): due Amministratori che si
+// retrocedono a vicenda nello stesso istante non devono MAI poter azzerare
+// entrambi gli admin. Stesso stile del test di concorrenza già esistente
+// per StartRotation sopra (goroutine + canale di risultati, non la fortuna
+// dello scheduler).
+func TestMembersSetRole_ConcurrentDemoteLastAdmin(t *testing.T) {
+	dsn := testDSN(t)
+	suffix := uniqueSuffix()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	if err := pg.Migrate(ctx, dsn); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+
+	pool, err := pg.NewPool(ctx, dsn)
+	if err != nil {
+		t.Fatalf("NewPool: %v", err)
+	}
+	defer pool.Close()
+
+	users := pg.NewUsers(pool)
+	vaults := pg.NewVaults(pool)
+	members := pg.NewMembers(pool)
+
+	issuer := "kc-test-roles-" + suffix
+	uA, err := users.Create(ctx, auth.NewUser{Issuer: issuer, Subject: "sub-a"})
+	if err != nil {
+		t.Fatalf("Create uA: %v", err)
+	}
+	uB, err := users.Create(ctx, auth.NewUser{Issuer: issuer, Subject: "sub-b"})
+	if err != nil {
+		t.Fatalf("Create uB: %v", err)
+	}
+
+	company, err := vaults.EnsureCompany(ctx)
+	if err != nil {
+		t.Fatalf("EnsureCompany: %v", err)
+	}
+
+	if err := members.AddLogicalMember(ctx, company.ID, uA.ID, ""); err != nil {
+		t.Fatalf("AddLogicalMember uA: %v", err)
+	}
+	if err := members.SetRole(ctx, company.ID, uA.ID, vault.RoleAdmin); err != nil {
+		t.Fatalf("promuovi uA ad admin: %v", err)
+	}
+
+	// Il vault aziendale è un singleton condiviso fra le run di questo
+	// pacchetto di test (vedi il commento su uniqueSuffix sopra): run
+	// precedenti possono aver lasciato altri admin. Li retrocediamo per
+	// garantire che, da questo punto in poi, GLI UNICI due admin siano uA
+	// e uB — altrimenti la corsa sotto non azzererebbe mai gli admin e il
+	// test non eserciterebbe davvero la guardia che vogliamo verificare.
+	// uA resta admin per tutta questa fase di pulizia, quindi nessuna di
+	// queste retrocessioni può mai incontrare store.ErrLastAdmin.
+	existing, err := members.ListLogicalMembersWithRoles(ctx, company.ID)
+	if err != nil {
+		t.Fatalf("ListLogicalMembersWithRoles (pulizia admin di run precedenti): %v", err)
+	}
+	for _, mem := range existing {
+		if mem.Role == vault.RoleAdmin && mem.UserID != uA.ID {
+			if err := members.SetRole(ctx, company.ID, mem.UserID, vault.RoleCollaborator); err != nil {
+				t.Fatalf("retrocessione admin residuo %s: %v", mem.UserID, err)
+			}
+		}
+	}
+
+	if err := members.AddLogicalMember(ctx, company.ID, uB.ID, uA.ID); err != nil {
+		t.Fatalf("AddLogicalMember uB: %v", err)
+	}
+	if err := members.SetRole(ctx, company.ID, uB.ID, vault.RoleAdmin); err != nil {
+		t.Fatalf("promuovi uB ad admin: %v", err)
+	}
+
+	// Ora uA e uB sono gli UNICI due admin. Li retrocediamo entrambi a
+	// RoleReader CONCORRENTEMENTE: esattamente UNA delle due chiamate deve
+	// riuscire, l'ALTRA deve fallire con store.ErrLastAdmin — mai entrambe
+	// con successo (azzererebbe gli admin) né entrambe con errore (il lock
+	// FOR UPDATE serializza le due transazioni, non le blocca per sempre).
+	type result struct {
+		who string
+		err error
+	}
+	results := make(chan result, 2)
+	go func() {
+		err := members.SetRole(ctx, company.ID, uA.ID, vault.RoleReader)
+		results <- result{"uA", err}
+	}()
+	go func() {
+		err := members.SetRole(ctx, company.ID, uB.ID, vault.RoleReader)
+		results <- result{"uB", err}
+	}()
+
+	var oks, lastAdminErrs int
+	for i := 0; i < 2; i++ {
+		r := <-results
+		switch {
+		case r.err == nil:
+			oks++
+		case errors.Is(r.err, store.ErrLastAdmin):
+			lastAdminErrs++
+		default:
+			t.Fatalf("SetRole concorrente (%s): errore inatteso %v", r.who, r.err)
+		}
+	}
+	if oks != 1 || lastAdminErrs != 1 {
+		t.Fatalf("SetRole concorrente su due admin che si retrocedono a vicenda: attese esattamente 1 vittoria e 1 store.ErrLastAdmin, ottenute oks=%d lastAdminErrs=%d", oks, lastAdminErrs)
+	}
+
+	// Verifica finale: resta esattamente un admin fra uA/uB.
+	roleA, err := members.GetRole(ctx, company.ID, uA.ID)
+	if err != nil {
+		t.Fatalf("GetRole uA: %v", err)
+	}
+	roleB, err := members.GetRole(ctx, company.ID, uB.ID)
+	if err != nil {
+		t.Fatalf("GetRole uB: %v", err)
+	}
+	adminsLeft := 0
+	if roleA == vault.RoleAdmin {
+		adminsLeft++
+	}
+	if roleB == vault.RoleAdmin {
+		adminsLeft++
+	}
+	if adminsLeft != 1 {
+		t.Fatalf("dopo la corsa deve restare esattamente un admin fra uA/uB: roleA=%q roleB=%q", roleA, roleB)
+	}
+}

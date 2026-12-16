@@ -45,10 +45,12 @@
 		listCompanyMembers,
 		getMemberPublicKey,
 		putMemberKey,
+		setMemberRole,
 		startOrContinueRotation,
 		listPendingRotationItems,
 		migrateRotationItem,
-		type CompanyMember
+		type CompanyMember,
+		type CompanyMemberRole
 	} from '#lib/api/vault-company.ts';
 	import * as Card from '#lib/components/ui/card/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
@@ -61,6 +63,7 @@
 	import VaultToolbar from '#lib/components/vault/vault-toolbar.svelte';
 	import FolderDialog, { type ParentOption } from '#lib/components/vault/folder-dialog.svelte';
 	import BrowseEntry from '#lib/components/vault/browse-entry.svelte';
+	import SegmentedControl from '#lib/components/segmented-control.svelte';
 	import Mascot from '#lib/components/mascot.svelte';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
@@ -568,11 +571,62 @@
 
 	// ---------- membri ----------
 
+	/** Etichetta italiana di un ruolo — responsabilità esclusiva del frontend (vedi il piano). */
+	function roleLabel(role: CompanyMemberRole): string {
+		if (role === 'admin') return 'Amministratore';
+		if (role === 'collaborator') return 'Collaboratore';
+		return 'Lettore';
+	}
+
+	/** Variante di Badge associata a ciascun ruolo, con le sole varianti già esistenti. */
+	function roleBadgeVariant(role: CompanyMemberRole): 'default' | 'secondary' | 'outline' {
+		if (role === 'admin') return 'default';
+		if (role === 'collaborator') return 'secondary';
+		return 'outline';
+	}
+
 	let membri = $state<CompanyMember[]>([]);
 	let membriCaricamento = $state(false);
 	let membriErrore = $state<string | null>(null);
 	let abilitazioneInCorsoId = $state<string | null>(null);
 	let abilitazioneErrore = $state<Record<string, string>>({});
+
+	// Il proprio ruolo, letto dall'elenco membri già caricato (nessuna chiamata di rete
+	// dedicata: lo stesso GET /api/vault/company/members che popola la sezione "Membri"
+	// contiene già la riga relativa a se stessi). `null` finché `membri` non è ancora
+	// popolato (prima del primo caricaMembri() riuscito) — i derivati sotto trattano quel
+	// caso come "nessun permesso", mai come "admin per difetto".
+	const myRole = $derived(
+		membri.find((m) => m.userId === session.user?.user_id)?.role ?? null
+	);
+	const canWrite = $derived(myRole === 'admin' || myRole === 'collaborator');
+	const canManage = $derived(myRole === 'admin');
+
+	const roleOptions: { value: CompanyMemberRole; label: string }[] = [
+		{ value: 'admin', label: 'Amm.' },
+		{ value: 'collaborator', label: 'Collab.' },
+		{ value: 'reader', label: 'Lett.' }
+	];
+
+	let ruoloInCorsoId = $state<string | null>(null);
+	let ruoloErrore = $state<Record<string, string>>({});
+
+	async function cambiaRuolo(userId: string, newRole: CompanyMemberRole) {
+		ruoloErrore = { ...ruoloErrore, [userId]: '' };
+		ruoloInCorsoId = userId;
+		try {
+			await setMemberRole(userId, newRole);
+			await caricaMembri();
+		} catch (err) {
+			console.error('cambiaRuolo: fallita', err);
+			ruoloErrore = {
+				...ruoloErrore,
+				[userId]: err instanceof Error ? err.message : 'Non è stato possibile cambiare il ruolo.'
+			};
+		} finally {
+			ruoloInCorsoId = null;
+		}
+	}
 
 	async function caricaMembri() {
 		membriCaricamento = true;
@@ -853,12 +907,14 @@
 						<Card.Description>
 							Visibili a tutti i colleghi abilitati nel vault aziendale.
 						</Card.Description>
-						<Card.Action>
-							<Button size="sm" onclick={openCreate}>
-								<PlusIcon />
-								Nuovo elemento
-							</Button>
-						</Card.Action>
+						{#if canWrite}
+							<Card.Action>
+								<Button size="sm" onclick={openCreate}>
+									<PlusIcon />
+									Nuovo elemento
+								</Button>
+							</Card.Action>
+						{/if}
 					</Card.Header>
 					<Card.Content class="flex flex-col gap-4">
 						<VaultToolbar
@@ -869,6 +925,7 @@
 							{breadcrumb}
 							onNavigate={navigateFolder}
 							onNewFolder={openNewFolder}
+							canCreateFolder={canWrite}
 						/>
 
 						{#if loadError}
@@ -905,6 +962,8 @@
 										onDeleteItem={askDelete}
 										onRenameFolder={openRenameFolder}
 										onDeleteFolder={askDeleteFolder}
+										canEdit={canWrite}
+										canDelete={canWrite}
 									/>
 								{/each}
 							</ul>
@@ -920,6 +979,8 @@
 										onDeleteItem={askDelete}
 										onRenameFolder={openRenameFolder}
 										onDeleteFolder={askDeleteFolder}
+										canEdit={canWrite}
+										canDelete={canWrite}
 									/>
 								{/each}
 							</div>
@@ -947,34 +1008,56 @@
 						{:else}
 							<ul class="flex flex-col divide-y divide-border">
 								{#each membri as membro (membro.userId)}
-									<li class="flex items-center justify-between gap-2 py-3">
+									{@const isSelf = membro.userId === session.user?.user_id}
+									<li class="flex flex-col gap-1.5 py-3">
 										<div class="flex items-center gap-2">
-											<span class="text-sm">
-												{membro.userId === session.user?.user_id ? 'Tu' : membro.userId}
-											</span>
+											<div
+												class="bg-muted flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-medium"
+											>
+												{isSelf ? 'Tu' : membro.userId.slice(0, 2).toUpperCase()}
+											</div>
+											<span class="text-sm">{isSelf ? 'Tu' : membro.userId}</span>
+											<Badge variant={roleBadgeVariant(membro.role)}>{roleLabel(membro.role)}</Badge>
 											{#if membro.hasKey}
 												<Badge variant="secondary">Pronto</Badge>
 											{:else}
 												<Badge variant="outline">In attesa di accesso</Badge>
 											{/if}
 										</div>
-										{#if !membro.hasKey}
-											<div class="flex flex-col items-end gap-1">
-												<Button
-													size="sm"
-													variant="outline"
-													disabled={abilitazioneInCorsoId === membro.userId}
-													onclick={() => abilitaMembro(membro.userId)}
-												>
-													{#if abilitazioneInCorsoId === membro.userId}
-														<LoaderCircleIcon class="animate-spin" />
-													{/if}
-													Abilita questo membro
-												</Button>
-												{#if abilitazioneErrore[membro.userId]}
-													<p class="text-destructive text-xs">{abilitazioneErrore[membro.userId]}</p>
+										{#if canManage}
+											<div class="flex flex-wrap items-center gap-2 pl-8">
+												<SegmentedControl
+													options={roleOptions}
+													value={membro.role}
+													disabled={ruoloInCorsoId === membro.userId || isSelf}
+													ariaLabel={`Ruolo di ${isSelf ? 'te stesso' : membro.userId}`}
+													onchange={(v) => cambiaRuolo(membro.userId, v)}
+												/>
+												{#if !isSelf && !membro.hasKey}
+													<Button
+														size="sm"
+														variant="outline"
+														disabled={abilitazioneInCorsoId === membro.userId}
+														onclick={() => abilitaMembro(membro.userId)}
+													>
+														{#if abilitazioneInCorsoId === membro.userId}
+															<LoaderCircleIcon class="animate-spin" />
+														{/if}
+														Abilita questo membro
+													</Button>
 												{/if}
 											</div>
+											{#if isSelf}
+												<p class="text-muted-foreground pl-8 text-xs">
+													Non puoi cambiare il tuo stesso ruolo: chiedi a un altro amministratore.
+												</p>
+											{/if}
+											{#if ruoloErrore[membro.userId]}
+												<p class="text-destructive pl-8 text-xs">{ruoloErrore[membro.userId]}</p>
+											{/if}
+											{#if abilitazioneErrore[membro.userId]}
+												<p class="text-destructive pl-8 text-xs">{abilitazioneErrore[membro.userId]}</p>
+											{/if}
 										{/if}
 									</li>
 								{/each}
@@ -996,13 +1079,21 @@
 								chiunque abbia accesso, in qualunque momento, senza bisogno di coordinarsi.
 							</Card.Description>
 						</Card.Header>
-						<Card.Footer>
-							<Button onclick={avviaORiprendiRinnovo} disabled={rotazioneCaricamento}>
+						<Card.Footer class="flex-col items-start gap-2">
+							<Button
+								onclick={avviaORiprendiRinnovo}
+								disabled={rotazioneCaricamento || (!rotazioneAttiva && !canManage)}
+							>
 								{#if rotazioneCaricamento}
 									<LoaderCircleIcon class="animate-spin" />
 								{/if}
 								{rotazioneAttiva ? 'Aggiorna lo stato del rinnovo' : 'Rinnova la chiave del vault aziendale'}
 							</Button>
+							{#if !rotazioneAttiva && !canManage}
+								<p class="text-muted-foreground text-xs">
+									Solo un amministratore può avviare un nuovo rinnovo della chiave.
+								</p>
+							{/if}
 						</Card.Footer>
 					</Card.Root>
 
@@ -1039,26 +1130,53 @@
 								{:else}
 									<ul class="flex flex-col divide-y divide-border">
 										{#each membriInAttesa as membro (membro.userId)}
-											<li class="flex items-center justify-between gap-2 py-2">
-												<span class="text-sm">
-													{membro.userId === session.user?.user_id ? 'Tu' : membro.userId}
-												</span>
-												<div class="flex flex-col items-end gap-1">
-													<Button
-														size="sm"
-														variant="outline"
-														disabled={abilitazioneInCorsoId === membro.userId}
-														onclick={() => abilitaMembro(membro.userId)}
+											{@const isSelf = membro.userId === session.user?.user_id}
+											<li class="flex flex-col gap-1.5 py-2">
+												<div class="flex items-center gap-2">
+													<div
+														class="bg-muted flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-medium"
 													>
-														{#if abilitazioneInCorsoId === membro.userId}
-															<LoaderCircleIcon class="animate-spin" />
-														{/if}
-														Abilita questo membro
-													</Button>
-													{#if abilitazioneErrore[membro.userId]}
-														<p class="text-destructive text-xs">{abilitazioneErrore[membro.userId]}</p>
-													{/if}
+														{isSelf ? 'Tu' : membro.userId.slice(0, 2).toUpperCase()}
+													</div>
+													<span class="text-sm">{isSelf ? 'Tu' : membro.userId}</span>
+													<Badge variant={roleBadgeVariant(membro.role)}>{roleLabel(membro.role)}</Badge>
+													<Badge variant="outline">In attesa di accesso</Badge>
 												</div>
+												{#if canManage}
+													<div class="flex flex-wrap items-center gap-2 pl-8">
+														<SegmentedControl
+															options={roleOptions}
+															value={membro.role}
+															disabled={ruoloInCorsoId === membro.userId || isSelf}
+															ariaLabel={`Ruolo di ${isSelf ? 'te stesso' : membro.userId}`}
+															onchange={(v) => cambiaRuolo(membro.userId, v)}
+														/>
+														{#if !isSelf}
+															<Button
+																size="sm"
+																variant="outline"
+																disabled={abilitazioneInCorsoId === membro.userId}
+																onclick={() => abilitaMembro(membro.userId)}
+															>
+																{#if abilitazioneInCorsoId === membro.userId}
+																	<LoaderCircleIcon class="animate-spin" />
+																{/if}
+																Abilita questo membro
+															</Button>
+														{/if}
+													</div>
+													{#if isSelf}
+														<p class="text-muted-foreground pl-8 text-xs">
+															Non puoi cambiare il tuo stesso ruolo: chiedi a un altro amministratore.
+														</p>
+													{/if}
+													{#if ruoloErrore[membro.userId]}
+														<p class="text-destructive pl-8 text-xs">{ruoloErrore[membro.userId]}</p>
+													{/if}
+													{#if abilitazioneErrore[membro.userId]}
+														<p class="text-destructive pl-8 text-xs">{abilitazioneErrore[membro.userId]}</p>
+													{/if}
+												{/if}
 											</li>
 										{/each}
 									</ul>

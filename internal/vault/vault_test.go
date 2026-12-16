@@ -57,6 +57,19 @@ func (ts *testServer) addCompanyMember(t *testing.T, userID string) string {
 	return v.ID
 }
 
+// addCompanyMemberWithRole è addCompanyMember seguito da un SetRole
+// esplicito: comodo per i test sui ruoli che devono partire da uno stato
+// noto (es. "bob è Lettore fin dall'inizio") senza passare dal flusso HTTP
+// reale di bootstrap/promozione per arrivarci.
+func (ts *testServer) addCompanyMemberWithRole(t *testing.T, userID string, role Role) string {
+	t.Helper()
+	vaultID := ts.addCompanyMember(t, userID)
+	if err := ts.store.SetRole(t.Context(), vaultID, userID, role); err != nil {
+		t.Fatalf("SetRole (setup %s=%s): %v", userID, role, err)
+	}
+	return vaultID
+}
+
 // do esegue una richiesta autenticata come sess: avvolge l'handler con il
 // VERO middleware auth.RequireSession (vedi il commento su fakeSessionStore
 // in fakes_test.go), esattamente come farà cmd/server/main.go in produzione.
@@ -752,8 +765,17 @@ func TestCompanyKey_DefaultAndExplicitVersion(t *testing.T) {
 func TestCompanyMemberPublicKey(t *testing.T) {
 	ts := newTestServer()
 	admin := newSession("admin", true)
-	ts.addCompanyMember(t, "admin")
+	vaultID := ts.addCompanyMember(t, "admin")
 	ts.addCompanyMember(t, "bob") // membro logico, ma senza identità crittografica ancora
+
+	// Questa rotta è admin-only (vedi TestCompanyMemberPublicKey_AdminOnly
+	// per il test dedicato a QUELLA regola): qui promuoviamo admin perché
+	// il comportamento che questo test esercita (public-key di un membro
+	// esistente/assente, con/senza identità) non dipende dai ruoli, serve
+	// solo che il chiamante abbia il permesso di chiamare la rotta.
+	if err := ts.store.SetRole(t.Context(), vaultID, "admin", RoleAdmin); err != nil {
+		t.Fatalf("SetRole (setup admin=admin): %v", err)
+	}
 
 	rr := ts.do(t, admin, "PUT", "/api/me/identity", map[string]any{
 		"public_key":            "pub-admin",
@@ -842,5 +864,381 @@ func TestIdentityPassphrase_ChangeKeepsPublicKey(t *testing.T) {
 	})
 	if rr.Code != http.StatusOK {
 		t.Fatalf("secondo cambio passphrase: status = %d (non deve dare 409), body = %s", rr.Code, rr.Body)
+	}
+}
+
+// ---------------------------------------------------------------------
+// Ruoli nel vault aziendale (D38 in .plan/DECISIONS.md): il primo
+// bootstrapper diventa Amministratore automaticamente.
+// ---------------------------------------------------------------------
+
+func TestCompanyRole_FirstBootstrapperBecomesAdmin(t *testing.T) {
+	ts := newTestServer()
+	admin := newSession("admin", true)
+	vaultID := ts.addCompanyMember(t, "admin")
+
+	rr := ts.do(t, admin, "POST", "/api/vault/company/members/admin/key", map[string]any{
+		"wrapped_key": "vk1.admin-v1",
+	})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("bootstrap: status = %d, body = %s", rr.Code, rr.Body)
+	}
+
+	role, err := ts.store.GetRole(t.Context(), vaultID, "admin")
+	if err != nil {
+		t.Fatalf("GetRole: %v", err)
+	}
+	if role != RoleAdmin {
+		t.Fatalf("il primo bootstrapper deve diventare admin, ruolo ottenuto = %q", role)
+	}
+}
+
+// ---------------------------------------------------------------------
+// Solo un Amministratore può concedere la chiave a UN ALTRO membro;
+// autoabilitarsi resta sempre permesso, indipendentemente dal ruolo.
+// ---------------------------------------------------------------------
+
+func TestCompanyMemberKey_OnlyAdminCanGrantToOthers(t *testing.T) {
+	ts := newTestServer()
+	admin := newSession("admin", true)
+	bob := newSession("bob", true)
+	ts.addCompanyMember(t, "admin")
+	ts.addCompanyMember(t, "bob") // default: collaborator
+	ts.addCompanyMember(t, "carol")
+
+	rr := ts.do(t, admin, "POST", "/api/vault/company/members/admin/key", map[string]any{"wrapped_key": "vk1.admin-v1"})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("bootstrap admin: status = %d, body = %s", rr.Code, rr.Body)
+	}
+
+	// admin (ora Amministratore) può abilitare bob.
+	rr = ts.do(t, admin, "POST", "/api/vault/company/members/bob/key", map[string]any{"wrapped_key": "vk1.bob-v1"})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("admin abilita bob: status = %d, body = %s", rr.Code, rr.Body)
+	}
+
+	// bob (Collaboratore, già abilitato) NON può abilitare carol: non è
+	// Amministratore.
+	rr = ts.do(t, bob, "POST", "/api/vault/company/members/carol/key", map[string]any{"wrapped_key": "vk1.carol-v1"})
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("bob (collaboratore) tenta di abilitare carol: status = %d (atteso 403), body = %s", rr.Code, rr.Body)
+	}
+}
+
+// ---------------------------------------------------------------------
+// Solo un Amministratore può cambiare il ruolo di un altro membro.
+// ---------------------------------------------------------------------
+
+func TestCompanyRole_OnlyAdminCanChangeRoles(t *testing.T) {
+	ts := newTestServer()
+	admin := newSession("admin", true)
+	bob := newSession("bob", true)
+	ts.addCompanyMember(t, "admin")
+	ts.addCompanyMember(t, "bob") // default: collaborator
+
+	rr := ts.do(t, admin, "POST", "/api/vault/company/members/admin/key", map[string]any{"wrapped_key": "vk1.admin-v1"})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("bootstrap admin: status = %d, body = %s", rr.Code, rr.Body)
+	}
+
+	// admin (Amministratore) cambia il ruolo di bob.
+	rr = ts.do(t, admin, "PUT", "/api/vault/company/members/bob/role", map[string]any{"role": "reader"})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("admin cambia ruolo di bob: status = %d, body = %s", rr.Code, rr.Body)
+	}
+	var got struct {
+		Role string `json:"role"`
+	}
+	decodeBody(t, rr, &got)
+	if got.Role != "reader" {
+		t.Fatalf("ruolo di bob dopo il cambio: %+v (atteso reader)", got)
+	}
+
+	// bob (ora Lettore) non può cambiare il ruolo di admin.
+	rr = ts.do(t, bob, "PUT", "/api/vault/company/members/admin/role", map[string]any{"role": "reader"})
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("bob tenta di cambiare il ruolo di admin: status = %d (atteso 403), body = %s", rr.Code, rr.Body)
+	}
+
+	// Un ruolo non riconosciuto è un 400.
+	rr = ts.do(t, admin, "PUT", "/api/vault/company/members/bob/role", map[string]any{"role": "superuser"})
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("ruolo sconosciuto: status = %d (atteso 400), body = %s", rr.Code, rr.Body)
+	}
+
+	// Un target che non è membro logico è un 404.
+	rr = ts.do(t, admin, "PUT", "/api/vault/company/members/carol/role", map[string]any{"role": "reader"})
+	if rr.Code != http.StatusNotFound {
+		t.Fatalf("target non membro: status = %d (atteso 404), body = %s", rr.Code, rr.Body)
+	}
+}
+
+// ---------------------------------------------------------------------
+// Non si può retrocedere l'ultimo Amministratore rimasto (409), ma si può
+// retrocedere un Amministratore se ce n'è un altro.
+// ---------------------------------------------------------------------
+
+func TestCompanyRole_CannotDemoteLastAdmin(t *testing.T) {
+	ts := newTestServer()
+	admin := newSession("admin", true)
+	vaultID := ts.addCompanyMember(t, "admin")
+
+	rr := ts.do(t, admin, "POST", "/api/vault/company/members/admin/key", map[string]any{"wrapped_key": "vk1.admin-v1"})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("bootstrap admin: status = %d, body = %s", rr.Code, rr.Body)
+	}
+
+	// admin è l'UNICO membro, quindi l'UNICO admin: retrocederlo deve
+	// fallire con 409.
+	rr = ts.do(t, admin, "PUT", "/api/vault/company/members/admin/role", map[string]any{"role": "reader"})
+	if rr.Code != http.StatusConflict {
+		t.Fatalf("retrocessione dell'ultimo admin: status = %d (atteso 409), body = %s", rr.Code, rr.Body)
+	}
+
+	// Aggiungo un secondo admin: ora retrocedere il primo deve riuscire,
+	// perché il secondo resta admin.
+	ts.addCompanyMemberWithRole(t, "bob", RoleAdmin)
+	rr = ts.do(t, admin, "PUT", "/api/vault/company/members/admin/role", map[string]any{"role": "reader"})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("retrocessione di admin quando esiste un altro admin: status = %d, body = %s", rr.Code, rr.Body)
+	}
+
+	role, err := ts.store.GetRole(t.Context(), vaultID, "admin")
+	if err != nil {
+		t.Fatalf("GetRole: %v", err)
+	}
+	if role != RoleReader {
+		t.Fatalf("il ruolo di admin dopo la retrocessione riuscita: %q (atteso reader)", role)
+	}
+}
+
+// ---------------------------------------------------------------------
+// Un Lettore non può scrivere elementi (403) ma può leggerli (200).
+// ---------------------------------------------------------------------
+
+func TestCompanyRole_ReaderCannotWriteButCanRead(t *testing.T) {
+	ts := newTestServer()
+	admin := newSession("admin", true)
+	bob := newSession("bob", true)
+	ts.addCompanyMember(t, "admin")
+	vaultID := ts.addCompanyMember(t, "bob")
+
+	rr := ts.do(t, admin, "POST", "/api/vault/company/members/admin/key", map[string]any{"wrapped_key": "vk1.admin-v1"})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("bootstrap admin: status = %d, body = %s", rr.Code, rr.Body)
+	}
+
+	// Solo ORA admin è davvero Amministratore (promosso dal bootstrap
+	// sopra): retrocedere bob a Lettore via SetRole diretto sul fake
+	// (bypassando l'HTTP, come addCompanyMember) deve avvenire DOPO,
+	// altrimenti la guardia "ultimo admin" rifiuterebbe l'operazione (in
+	// quel momento admin non sarebbe ancora admin).
+	if err := ts.store.SetRole(t.Context(), vaultID, "bob", RoleReader); err != nil {
+		t.Fatalf("SetRole (setup bob=reader): %v", err)
+	}
+
+	rr = ts.do(t, admin, "POST", "/api/vault/company/items", map[string]any{
+		"ciphertext":  "vi1.company-secret",
+		"key_version": 1,
+	})
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("POST item (admin): status = %d, body = %s", rr.Code, rr.Body)
+	}
+	var item itemView
+	decodeBody(t, rr, &item)
+
+	// bob (Lettore) non può creare un elemento.
+	rr = ts.do(t, bob, "POST", "/api/vault/company/items", map[string]any{
+		"ciphertext":  "vi1.bob-tenta-di-scrivere",
+		"key_version": 1,
+	})
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("POST item (bob, reader): status = %d (atteso 403), body = %s", rr.Code, rr.Body)
+	}
+
+	// Ma può leggere la lista e il singolo elemento.
+	rr = ts.do(t, bob, "GET", "/api/vault/company/items", nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("GET items (bob, reader): status = %d, body = %s", rr.Code, rr.Body)
+	}
+	rr = ts.do(t, bob, "GET", "/api/vault/company/items/"+item.ID, nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("GET item (bob, reader): status = %d, body = %s", rr.Code, rr.Body)
+	}
+
+	// Non può modificarlo né eliminarlo.
+	rr = ts.do(t, bob, "PATCH", "/api/vault/company/items/"+item.ID, map[string]any{
+		"ciphertext":  "vi1.bob-tenta-di-modificare",
+		"key_version": 1,
+	})
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("PATCH item (bob, reader): status = %d (atteso 403), body = %s", rr.Code, rr.Body)
+	}
+	rr = ts.do(t, bob, "DELETE", "/api/vault/company/items/"+item.ID, nil)
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("DELETE item (bob, reader): status = %d (atteso 403), body = %s", rr.Code, rr.Body)
+	}
+}
+
+// ---------------------------------------------------------------------
+// Un Collaboratore scrive elementi, ma non gestisce membri/ruoli né avvia
+// una rotazione.
+// ---------------------------------------------------------------------
+
+func TestCompanyRole_CollaboratorWritesButDoesNotManage(t *testing.T) {
+	ts := newTestServer()
+	admin := newSession("admin", true)
+	bob := newSession("bob", true)
+	ts.addCompanyMember(t, "admin")
+	ts.addCompanyMember(t, "bob") // default: collaborator
+
+	rr := ts.do(t, admin, "POST", "/api/vault/company/members/admin/key", map[string]any{"wrapped_key": "vk1.admin-v1"})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("bootstrap admin: status = %d, body = %s", rr.Code, rr.Body)
+	}
+
+	// bob (Collaboratore) può creare un elemento.
+	rr = ts.do(t, bob, "POST", "/api/vault/company/items", map[string]any{
+		"ciphertext":  "vi1.bob-item",
+		"key_version": 1,
+	})
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("POST item (bob, collaboratore): status = %d, body = %s", rr.Code, rr.Body)
+	}
+
+	// Ma non può cambiare ruoli altrui.
+	rr = ts.do(t, bob, "PUT", "/api/vault/company/members/admin/role", map[string]any{"role": "reader"})
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("PUT role (bob, collaboratore): status = %d (atteso 403), body = %s", rr.Code, rr.Body)
+	}
+
+	// Non può abilitare un altro membro con una chiave.
+	rr = ts.do(t, bob, "POST", "/api/vault/company/members/admin/key", map[string]any{"wrapped_key": "vk1.bob-forging-admin"})
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("POST members/key (bob verso admin, collaboratore): status = %d (atteso 403), body = %s", rr.Code, rr.Body)
+	}
+
+	// Non può avviare una NUOVA rotazione (nessuna è ancora in corso: il
+	// vault ha già una versione attiva dal bootstrap di admin).
+	rr = ts.do(t, bob, "POST", "/api/vault/company/rotate", nil)
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("POST rotate (bob, collaboratore): status = %d (atteso 403), body = %s", rr.Code, rr.Body)
+	}
+}
+
+// ---------------------------------------------------------------------
+// Continuare una rotazione già in corso e migrare elementi resta aperto a
+// TUTTI i ruoli, incluso Lettore: docs/VAULT_FORMAT.md si basa
+// esplicitamente su questo come backstop di resilienza.
+// ---------------------------------------------------------------------
+
+func TestCompanyRotation_ContinueAndMigrateOpenToAllRoles(t *testing.T) {
+	ts := newTestServer()
+	admin := newSession("admin", true)
+	bob := newSession("bob", true)
+	ts.addCompanyMember(t, "admin")
+	vaultID := ts.addCompanyMember(t, "bob")
+
+	rr := ts.do(t, admin, "POST", "/api/vault/company/members/admin/key", map[string]any{"wrapped_key": "vk1.admin-v1"})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("bootstrap admin: status = %d, body = %s", rr.Code, rr.Body)
+	}
+	// Solo ORA (dopo il bootstrap) admin è davvero Amministratore: la
+	// retrocessione di bob a Lettore deve avvenire dopo, altrimenti la
+	// guardia "ultimo admin" la rifiuterebbe.
+	if err := ts.store.SetRole(t.Context(), vaultID, "bob", RoleReader); err != nil {
+		t.Fatalf("SetRole (setup bob=reader): %v", err)
+	}
+	rr = ts.do(t, admin, "POST", "/api/vault/company/members/bob/key", map[string]any{"wrapped_key": "vk1.bob-v1"})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("admin abilita bob a v1: status = %d, body = %s", rr.Code, rr.Body)
+	}
+
+	rr = ts.do(t, admin, "POST", "/api/vault/company/items", map[string]any{
+		"ciphertext":  "vi1.company-secret-v1",
+		"key_version": 1,
+	})
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("POST item: status = %d, body = %s", rr.Code, rr.Body)
+	}
+	var item itemView
+	decodeBody(t, rr, &item)
+
+	// Solo admin può avviare la rotazione.
+	var rotateResp struct {
+		KeyVersion int    `json:"key_version"`
+		Status     string `json:"status"`
+	}
+	rr = ts.do(t, admin, "POST", "/api/vault/company/rotate", nil)
+	decodeBody(t, rr, &rotateResp)
+	if rr.Code != http.StatusOK || rotateResp.Status != "started" {
+		t.Fatalf("admin avvia la rotazione: status = %d, risposta = %+v", rr.Code, rotateResp)
+	}
+
+	// bob (Lettore) PUÒ "continuare" la rotazione: la chiamata è un no-op
+	// idempotente perché una rotazione è già in corso, nessun gate la
+	// blocca su questo ramo.
+	rr = ts.do(t, bob, "POST", "/api/vault/company/rotate", nil)
+	decodeBody(t, rr, &rotateResp)
+	if rr.Code != http.StatusOK || rotateResp.Status != "rotating" {
+		t.Fatalf("bob (reader) continua una rotazione in corso: status = %d, risposta = %+v", rr.Code, rotateResp)
+	}
+
+	// bob (Lettore) PUÒ autoabilitarsi alla nuova versione: è l'unico
+	// caso di scrittura su members/key aperto a tutti, perché il target
+	// coincide col chiamante.
+	rr = ts.do(t, bob, "POST", "/api/vault/company/members/bob/key", map[string]any{"wrapped_key": "vk1.bob-v2"})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("bob (reader) si autoabilita a v2: status = %d, body = %s", rr.Code, rr.Body)
+	}
+
+	// bob (Lettore) PUÒ migrare l'elemento alla nuova versione.
+	rr = ts.do(t, bob, "PATCH", "/api/vault/company/rotate/items/"+item.ID, map[string]any{
+		"ciphertext":  "vi1.company-secret-v2",
+		"key_version": 2,
+	})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("bob (reader) migra l'elemento: status = %d, body = %s", rr.Code, rr.Body)
+	}
+}
+
+// ---------------------------------------------------------------------
+// GET .../members/{userID}/public-key è admin-only: è utile solo come
+// precursore di putMemberKey per un altro membro.
+// ---------------------------------------------------------------------
+
+func TestCompanyMemberPublicKey_AdminOnly(t *testing.T) {
+	ts := newTestServer()
+	admin := newSession("admin", true)
+	bob := newSession("bob", true)
+	vaultID := ts.addCompanyMember(t, "admin")
+	ts.addCompanyMember(t, "bob") // default: collaborator
+
+	// Questo test non passa dal flusso di bootstrap (PUT members/{id}/key):
+	// promuoviamo admin direttamente sul fake, è il ruolo che qui ci
+	// interessa esercitare, non il percorso che ce lo fa ottenere (già
+	// coperto da TestCompanyRole_FirstBootstrapperBecomesAdmin).
+	if err := ts.store.SetRole(t.Context(), vaultID, "admin", RoleAdmin); err != nil {
+		t.Fatalf("SetRole (setup admin=admin): %v", err)
+	}
+
+	rr := ts.do(t, admin, "PUT", "/api/me/identity", map[string]any{
+		"public_key":            "pub-admin",
+		"encrypted_private_key": "pk1.enc-admin",
+	})
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("PUT identity admin: status = %d, body = %s", rr.Code, rr.Body)
+	}
+
+	// admin (Amministratore) può leggere la public-key.
+	rr = ts.do(t, admin, "GET", "/api/vault/company/members/admin/public-key", nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("GET public-key (admin): status = %d, body = %s", rr.Code, rr.Body)
+	}
+
+	// bob (Collaboratore, non admin) non può.
+	rr = ts.do(t, bob, "GET", "/api/vault/company/members/admin/public-key", nil)
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("GET public-key (bob, collaboratore): status = %d (atteso 403), body = %s", rr.Code, rr.Body)
 	}
 }

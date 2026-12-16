@@ -33,10 +33,28 @@
 		onDeleteItem: (entry: ListEntry) => void;
 		onRenameFolder: (node: FolderNode) => void;
 		onDeleteFolder: (node: FolderNode) => void;
+		/**
+		 * Mostra/nasconde rispettivamente matita e cestino, su elementi E cartelle (una
+		 * cartella è, sotto il cofano, lo stesso "registro" nascosto — stesso gate).
+		 * Default `true`: `vault/personale/+page.svelte` non passa queste prop e deve
+		 * continuare a mostrare sempre entrambi i pulsanti, esattamente come oggi.
+		 */
+		canEdit?: boolean;
+		canDelete?: boolean;
 	}
 
-	let { mode, entry, onOpenItem, onNavigateFolder, onEditItem, onDeleteItem, onRenameFolder, onDeleteFolder }: Props =
-		$props();
+	let {
+		mode,
+		entry,
+		onOpenItem,
+		onNavigateFolder,
+		onEditItem,
+		onDeleteItem,
+		onRenameFolder,
+		onDeleteFolder,
+		canEdit = true,
+		canDelete = true
+	}: Props = $props();
 </script>
 
 {#if mode === 'list'}
@@ -51,16 +69,22 @@
 				{entry.node.name}
 				<span class="text-muted-foreground">({entry.itemCount})</span>
 			</button>
-			<div class="flex shrink-0 gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
-				<Button variant="ghost" size="icon-sm" onclick={() => onRenameFolder(entry.node)}>
-					<PencilIcon />
-					<span class="sr-only">Rinomina</span>
-				</Button>
-				<Button variant="ghost" size="icon-sm" onclick={() => onDeleteFolder(entry.node)}>
-					<TrashIcon />
-					<span class="sr-only">Elimina</span>
-				</Button>
-			</div>
+			{#if canEdit || canDelete}
+				<div class="flex shrink-0 gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+					{#if canEdit}
+						<Button variant="ghost" size="icon-sm" onclick={() => onRenameFolder(entry.node)}>
+							<PencilIcon />
+							<span class="sr-only">Rinomina</span>
+						</Button>
+					{/if}
+					{#if canDelete}
+						<Button variant="ghost" size="icon-sm" onclick={() => onDeleteFolder(entry.node)}>
+							<TrashIcon />
+							<span class="sr-only">Elimina</span>
+						</Button>
+					{/if}
+				</div>
+			{/if}
 		{:else}
 			{@const Icon = iconFor(entry.entry.type)}
 			<Icon class="text-muted-foreground size-4 shrink-0" />
@@ -82,16 +106,22 @@
 					</span>
 				{/if}
 			</button>
-			<div class="flex shrink-0 gap-1">
-				<Button variant="ghost" size="icon-sm" disabled={entry.entry.broken} onclick={() => onEditItem(entry.entry)}>
-					<PencilIcon />
-					<span class="sr-only">Modifica</span>
-				</Button>
-				<Button variant="ghost" size="icon-sm" onclick={() => onDeleteItem(entry.entry)}>
-					<TrashIcon />
-					<span class="sr-only">Elimina</span>
-				</Button>
-			</div>
+			{#if canEdit || canDelete}
+				<div class="flex shrink-0 gap-1">
+					{#if canEdit}
+						<Button variant="ghost" size="icon-sm" disabled={entry.entry.broken} onclick={() => onEditItem(entry.entry)}>
+							<PencilIcon />
+							<span class="sr-only">Modifica</span>
+						</Button>
+					{/if}
+					{#if canDelete}
+						<Button variant="ghost" size="icon-sm" onclick={() => onDeleteItem(entry.entry)}>
+							<TrashIcon />
+							<span class="sr-only">Elimina</span>
+						</Button>
+					{/if}
+				</div>
+			{/if}
 		{/if}
 	</li>
 {:else if entry.kind === 'folder'}
@@ -105,16 +135,22 @@
 			<span class="w-full truncate text-sm">{entry.node.name}</span>
 			<span class="text-muted-foreground text-xs">{entry.itemCount} elementi</span>
 		</button>
-		<div class="absolute right-1.5 top-1.5 flex gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
-			<Button variant="ghost" size="icon-xs" onclick={() => onRenameFolder(entry.node)}>
-				<PencilIcon />
-				<span class="sr-only">Rinomina</span>
-			</Button>
-			<Button variant="ghost" size="icon-xs" onclick={() => onDeleteFolder(entry.node)}>
-				<TrashIcon />
-				<span class="sr-only">Elimina</span>
-			</Button>
-		</div>
+		{#if canEdit || canDelete}
+			<div class="absolute right-1.5 top-1.5 flex gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+				{#if canEdit}
+					<Button variant="ghost" size="icon-xs" onclick={() => onRenameFolder(entry.node)}>
+						<PencilIcon />
+						<span class="sr-only">Rinomina</span>
+					</Button>
+				{/if}
+				{#if canDelete}
+					<Button variant="ghost" size="icon-xs" onclick={() => onDeleteFolder(entry.node)}>
+						<TrashIcon />
+						<span class="sr-only">Elimina</span>
+					</Button>
+				{/if}
+			</div>
+		{/if}
 	</div>
 {:else}
 	{@const Icon = iconFor(entry.entry.type)}
@@ -135,15 +171,21 @@
 				</span>
 			{/if}
 		</button>
-		<div class="absolute right-1.5 top-1.5 flex gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
-			<Button variant="ghost" size="icon-xs" disabled={entry.entry.broken} onclick={() => onEditItem(entry.entry)}>
-				<PencilIcon />
-				<span class="sr-only">Modifica</span>
-			</Button>
-			<Button variant="ghost" size="icon-xs" onclick={() => onDeleteItem(entry.entry)}>
-				<TrashIcon />
-				<span class="sr-only">Elimina</span>
-			</Button>
-		</div>
+		{#if canEdit || canDelete}
+			<div class="absolute right-1.5 top-1.5 flex gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+				{#if canEdit}
+					<Button variant="ghost" size="icon-xs" disabled={entry.entry.broken} onclick={() => onEditItem(entry.entry)}>
+						<PencilIcon />
+						<span class="sr-only">Modifica</span>
+					</Button>
+				{/if}
+				{#if canDelete}
+					<Button variant="ghost" size="icon-xs" onclick={() => onDeleteItem(entry.entry)}>
+						<TrashIcon />
+						<span class="sr-only">Elimina</span>
+					</Button>
+				{/if}
+			</div>
+		{/if}
 	</div>
 {/if}

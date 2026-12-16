@@ -22,11 +22,13 @@ package vault
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"time"
 
 	"github.com/gabriele-annese/vaulty/internal/auth"
+	"github.com/gabriele-annese/vaulty/internal/store"
 )
 
 // Vault è la rappresentazione minima di un vault esposta a questo package:
@@ -40,6 +42,21 @@ type Vault struct {
 const (
 	kindPersonal = "personal"
 	kindCompany  = "company"
+)
+
+// Role è il ruolo di un membro nel vault aziendale (il vault personale non
+// ha ruoli: ha un solo membro, il proprietario, che può sempre tutto su di
+// esso). Slug inglesi minuscoli, come kindPersonal/kindCompany sopra: le
+// etichette italiane ("Amministratore"/"Collaboratore"/"Lettore") sono
+// responsabilità esclusiva del frontend, qui contano solo come valore di
+// protocollo stabile (persistito in vault_members.role, vedi la migrazione
+// 0002_vault_member_roles.sql).
+type Role string
+
+const (
+	RoleAdmin        Role = "admin"
+	RoleCollaborator Role = "collaborator"
+	RoleReader       Role = "reader"
 )
 
 // VaultRepo gestisce l'esistenza dei due vault "speciali" di Vaulty: quello
@@ -92,6 +109,33 @@ type MembershipRepo interface {
 	AddLogicalMember(ctx context.Context, vaultID, userID, addedByUserID string) error
 	RemoveLogicalMember(ctx context.Context, vaultID, userID string) error
 	IsLogicalMember(ctx context.Context, vaultID, userID string) (bool, error)
+
+	// GetRole ritorna il ruolo del membro, store.ErrNotFound se non è
+	// (ancora) membro logico — non esiste un ruolo "di default" per un non
+	// membro, serve prima una AddLogicalMember.
+	GetRole(ctx context.Context, vaultID, userID string) (Role, error)
+
+	// ListLogicalMembersWithRoles sostituisce ListLogicalMembers SOLO per
+	// listCompanyMembers, che deve mostrare anche il ruolo di ciascuno:
+	// ListLogicalMembers resta invariata per gli altri chiamanti che hanno
+	// bisogno solo degli ID (es. putMemberKey, ListMembersMissingKey).
+	ListLogicalMembersWithRoles(ctx context.Context, vaultID string) ([]MemberWithRole, error)
+
+	// SetRole cambia il ruolo di un membro già esistente. store.ErrLastAdmin
+	// se l'operazione lascerebbe il vault senza nemmeno un Amministratore
+	// (vedi requireCompanyRole/putMemberRole sotto per l'enforcement HTTP):
+	// l'implementazione Postgres la rifiuta a livello transazionale, non
+	// solo con un controllo applicativo precedente, per chiudere la stessa
+	// finestra di corsa già vista altrove in questo package (due admin che
+	// si retrocedono a vicenda nello stesso istante).
+	SetRole(ctx context.Context, vaultID, userID string, newRole Role) error
+}
+
+// MemberWithRole è un membro logico insieme al proprio ruolo corrente —
+// vedi ListLogicalMembersWithRoles sopra.
+type MemberWithRole struct {
+	UserID string
+	Role   Role
 }
 
 // KeyRepo gestisce le VERSIONI della chiave simmetrica di un vault e le sue
@@ -250,6 +294,31 @@ func (s *Server) requireCompanyMember(w http.ResponseWriter, r *http.Request) (a
 		return auth.Session{}, false
 	}
 	return sess, true
+}
+
+// requireCompanyRole verifica che sess.UserID abbia, per il vault aziendale
+// vaultID, uno dei ruoli in allowed — altrimenti scrive 403 e ritorna
+// ok=false. Risolve il ruolo tramite s.members.GetRole: se il chiamante non
+// è nemmeno membro LOGICO (store.ErrNotFound), lo trattiamo come lo stesso
+// 403 "non autorizzato", non come un errore interno — è difesa in
+// profondità, lo stesso principio di requireCompanyMember sopra, applicata
+// qui a un livello più fine (non solo "sei membro", ma "sei il ruolo
+// giusto"). Chi chiama questo helper deve aver già risolto vaultID (es. via
+// EnsureCompany/companyVaultID) PRIMA di invocarlo: qui ci limitiamo ad
+// autorizzare, non a risolvere il vault.
+func (s *Server) requireCompanyRole(w http.ResponseWriter, r *http.Request, sess auth.Session, vaultID string, allowed ...Role) bool {
+	role, err := s.members.GetRole(r.Context(), vaultID, sess.UserID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		s.internalErr(w, "requireCompanyRole: GetRole fallita", err)
+		return false
+	}
+	for _, a := range allowed {
+		if role == a {
+			return true
+		}
+	}
+	writeErr(w, http.StatusForbidden, "il tuo ruolo non ha i permessi per questa operazione")
+	return false
 }
 
 // auditRecord scrive un evento di audit senza mai far fallire la richiesta

@@ -38,9 +38,18 @@
 		disabled?: boolean;
 		ariaLabel: string;
 		class?: string;
+		/** Chiamata DOPO l'aggiornamento di `value`, con il nuovo valore — additiva, opzionale. */
+		onchange?: (value: T) => void;
 	}
 
-	let { options, value = $bindable(), disabled = false, ariaLabel, class: className }: Props = $props();
+	let {
+		options,
+		value = $bindable(),
+		disabled = false,
+		ariaLabel,
+		class: className,
+		onchange
+	}: Props = $props();
 </script>
 
 <div
@@ -61,7 +70,10 @@
 					? 'bg-background text-foreground shadow-xs'
 					: 'text-muted-foreground hover:text-foreground'
 			)}
-			onclick={() => (value = option.value)}
+			onclick={() => {
+				value = option.value;
+				onchange?.(option.value);
+			}}
 		>
 			{#if option.icon}
 				{@const Icon = option.icon}

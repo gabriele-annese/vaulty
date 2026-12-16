@@ -33,6 +33,12 @@
 		breadcrumb: FolderNode[];
 		onNavigate: (folderId: string | null) => void;
 		onNewFolder: () => void;
+		/**
+		 * Mostra/nasconde "Nuova cartella". Default `true` (stesso principio delle prop
+		 * `canEdit`/`canDelete` di browse-entry.svelte): chi non passa questa prop continua
+		 * a vedere il pulsante esattamente come oggi.
+		 */
+		canCreateFolder?: boolean;
 	}
 
 	let {
@@ -42,7 +48,8 @@
 		selectedTags,
 		breadcrumb,
 		onNavigate,
-		onNewFolder
+		onNewFolder,
+		canCreateFolder = true
 	}: Props = $props();
 
 	const searching = $derived(search.trim() !== '');
@@ -106,16 +113,18 @@
 		{/if}
 
 		<div class="flex shrink-0 items-center gap-2">
-			<Button
-				type="button"
-				variant="ghost"
-				size="sm"
-				disabled={searching}
-				onclick={onNewFolder}
-			>
-				<FolderPlusIcon />
-				Nuova cartella
-			</Button>
+			{#if canCreateFolder}
+				<Button
+					type="button"
+					variant="ghost"
+					size="sm"
+					disabled={searching}
+					onclick={onNewFolder}
+				>
+					<FolderPlusIcon />
+					Nuova cartella
+				</Button>
+			{/if}
 			<SegmentedControl options={viewOptions} bind:value={viewMode} ariaLabel="Modalità di visualizzazione" />
 		</div>
 	</div>

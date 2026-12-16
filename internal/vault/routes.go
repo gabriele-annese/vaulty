@@ -36,6 +36,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/vault/company/key", s.getCompanyKey)
 	mux.HandleFunc("GET /api/vault/company/members", s.listCompanyMembers)
 	mux.HandleFunc("POST /api/vault/company/members/{userID}/key", s.putMemberKey)
+	mux.HandleFunc("PUT /api/vault/company/members/{userID}/role", s.putMemberRole)
 	mux.HandleFunc("GET /api/vault/company/members/{userID}/public-key", s.getMemberPublicKey)
 	mux.HandleFunc("GET /api/vault/company/items", s.listCompanyItems)
 	mux.HandleFunc("POST /api/vault/company/items", s.createCompanyItem)

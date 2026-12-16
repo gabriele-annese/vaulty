@@ -189,9 +189,12 @@ che la esegue si chiude a metà:
 Il server non può verificare che un blob `vk1.…` sia corretto (è opaco) né può forzare un
 membro abilitato a eseguire un wrap per un nuovo membro o per una rotazione. Un membro
 che non apre mai più il vault lascia altri membri in attesa di accesso crittografico
-(pur avendo già accesso logico). Mitigazione: l'operazione è ripetibile da **qualunque**
-membro abilitato, non solo dal primo che l'ha vista; un audit log registra chi ha eseguito
-l'ultimo wrap per ogni membro, utile per capire se serve un intervento umano.
+(pur avendo già accesso logico). Mitigazione: l'operazione è ripetibile da **qualunque
+Amministratore** abilitato, non più da qualunque membro (restringimento deliberato
+introdotto insieme ai ruoli, vedi D38 in `.plan/DECISIONS.md` — va di pari passo con
+`getMemberPublicKey` diventato admin-only), non solo dal primo che l'ha vista; un audit
+log registra chi ha eseguito l'ultimo wrap per ogni membro, utile per capire se serve un
+intervento umano.
 
 ## Test vector
 

@@ -68,6 +68,17 @@ func (s *Server) startOrContinueRotation(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	// Gate admin-only, ma SOLO sul ramo che avvia davvero una rotazione
+	// NUOVA: il ramo "rotating > 0" sopra (continuare/riprendere una
+	// rotazione già in corso) resta deliberatamente aperto a tutti i ruoli
+	// — VAULT_FORMAT.md si basa esplicitamente su "qualunque membro
+	// corrente può riprendere" come backstop di resilienza se chi l'ha
+	// avviata sparisce, e restringerlo romperebbe quella garanzia già
+	// documentata (vedi .plan/DECISIONS.md D38).
+	if !s.requireCompanyRole(w, r, sess, vaultID, RoleAdmin) {
+		return
+	}
+
 	newVer, err := s.keys.StartRotation(r.Context(), vaultID, sess.UserID)
 	if errors.Is(err, store.ErrExists) {
 		// Qualcun altro ha vinto la corsa tra il controllo RotatingVersion

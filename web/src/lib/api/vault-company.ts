@@ -15,9 +15,12 @@ export interface CompanyVaultStatus {
 	keyVersion: number;
 }
 
+export type CompanyMemberRole = 'admin' | 'collaborator' | 'reader';
+
 export interface CompanyMember {
 	userId: string;
 	hasKey: boolean;
+	role: CompanyMemberRole;
 }
 
 export interface CompanyMembersList {
@@ -119,11 +122,11 @@ export async function listCompanyMembers(): Promise<CompanyMembersList> {
 	}
 	const body = (await res.json()) as {
 		key_version: number;
-		members: { user_id: string; has_key: boolean }[];
+		members: { user_id: string; has_key: boolean; role: CompanyMemberRole }[];
 	};
 	return {
 		keyVersion: body.key_version,
-		members: body.members.map((m) => ({ userId: m.user_id, hasKey: m.has_key }))
+		members: body.members.map((m) => ({ userId: m.user_id, hasKey: m.has_key, role: m.role }))
 	};
 }
 
@@ -182,6 +185,38 @@ export async function putMemberKey(
 	}
 	const body = (await res.json()) as { key_version: number };
 	return { keyVersion: body.key_version };
+}
+
+/**
+ * PUT /api/vault/company/members/{userId}/role — cambia il ruolo di un membro (vedi
+ * internal/vault/company.go::putMemberRole e .plan/CONTRACTS.md). Solo un Amministratore può
+ * chiamarla (403 altrimenti); 409 se il cambio lascerebbe il vault senza Amministratori; 404
+ * se {userId} non è un membro logico; 400 se `role` non è uno slug valido — messaggi dedicati
+ * per i primi due, generico per il resto (stesso principio di putMemberKey qui sopra).
+ */
+export async function setMemberRole(userId: string, role: CompanyMemberRole): Promise<void> {
+	let res: Response;
+	try {
+		res = await fetch(`/api/vault/company/members/${encodeURIComponent(userId)}/role`, {
+			method: 'PUT',
+			credentials: 'same-origin',
+			headers: csrfHeaders(),
+			body: JSON.stringify({ role })
+		});
+	} catch (err) {
+		console.error('setMemberRole: richiesta di rete fallita', err);
+		throw new Error(GENERIC_ERROR);
+	}
+	if (res.status === 403) {
+		throw new Error('Non hai i permessi per cambiare il ruolo di questo membro.');
+	}
+	if (res.status === 409) {
+		throw new Error("Non puoi togliere il ruolo di amministratore all'ultimo amministratore rimasto.");
+	}
+	if (!res.ok) {
+		console.error('setMemberRole: risposta HTTP non ok', res.status, await safeText(res));
+		throw new Error(GENERIC_ERROR);
+	}
 }
 
 /**

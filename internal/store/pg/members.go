@@ -2,10 +2,13 @@ package pg
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/gabriele-annese/vaulty/internal/store"
 	"github.com/gabriele-annese/vaulty/internal/vault"
 )
 
@@ -106,4 +109,135 @@ func (m *Members) IsLogicalMember(ctx context.Context, vaultID, userID string) (
 		return false, fmt.Errorf("pg: IsLogicalMember: %w", err)
 	}
 	return exists, nil
+}
+
+// GetRole ritorna il ruolo di userID nel vault vaultID. store.ErrNotFound se
+// non è (ancora) membro logico: niente riga in vault_members, quindi nessun
+// ruolo da leggere (non esiste un ruolo "di default" per un non membro).
+func (m *Members) GetRole(ctx context.Context, vaultID, userID string) (vault.Role, error) {
+	var role string
+	err := m.pool.QueryRow(ctx,
+		`SELECT role FROM vault_members WHERE vault_id = $1 AND user_id = $2`,
+		vaultID, userID,
+	).Scan(&role)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", store.ErrNotFound
+		}
+		return "", fmt.Errorf("pg: GetRole: %w", err)
+	}
+	return vault.Role(role), nil
+}
+
+// ListLogicalMembersWithRoles è ListLogicalMembers con l'aggiunta della
+// colonna role: la usa solo listCompanyMembers, che deve mostrare anche il
+// ruolo di ciascun membro (vedi il commento su vault.MembershipRepo in
+// internal/vault/vault.go). Stesso ordine (added_at crescente) di
+// ListLogicalMembers, per lo stesso motivo.
+func (m *Members) ListLogicalMembersWithRoles(ctx context.Context, vaultID string) ([]vault.MemberWithRole, error) {
+	rows, err := m.pool.Query(ctx,
+		`SELECT user_id::text, role FROM vault_members WHERE vault_id = $1 ORDER BY added_at`,
+		vaultID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("pg: ListLogicalMembersWithRoles: %w", err)
+	}
+	defer rows.Close()
+
+	var out []vault.MemberWithRole
+	for rows.Next() {
+		var mwr vault.MemberWithRole
+		var role string
+		if err := rows.Scan(&mwr.UserID, &role); err != nil {
+			return nil, fmt.Errorf("pg: ListLogicalMembersWithRoles: %w", err)
+		}
+		mwr.Role = vault.Role(role)
+		out = append(out, mwr)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("pg: ListLogicalMembersWithRoles: %w", err)
+	}
+	return out, nil
+}
+
+// SetRole cambia il ruolo di userID nel vault vaultID a newRole.
+// store.ErrNotFound se userID non è membro logico; store.ErrLastAdmin se il
+// cambio lascerebbe il vault senza NESSUN Amministratore.
+//
+// Eseguita in una transazione con "SELECT ... FOR UPDATE" su TUTTE le righe
+// vault_members del vault (non solo quella di userID): serve per contare in
+// modo affidabile gli admin CORRENTI, con l'effetto del cambio in corso già
+// applicato, prima di decidere se procedere — stesso stile concorrenziale di
+// Keys.StartRotation in internal/store/pg/keys.go, per chiudere la stessa
+// categoria di finestra TOCTOU: due admin che si retrocedono a vicenda nello
+// stesso istante non devono poter azzerare gli admin. Senza il lock,
+// entrambe le transazioni leggerebbero "esiste almeno un altro admin oltre a
+// me" guardando lo stato PRIMA che l'altra scriva il proprio UPDATE, e
+// entrambe procederebbero: il FOR UPDATE le serializza, così la seconda
+// transazione a eseguire il conteggio vede già applicato (committato) il
+// cambio della prima.
+func (m *Members) SetRole(ctx context.Context, vaultID, userID string, newRole vault.Role) error {
+	tx, err := m.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("pg: SetRole: %w", err)
+	}
+	// Rollback esplicito se non arriviamo al Commit in fondo (errore,
+	// store.ErrLastAdmin, store.ErrNotFound): senza questo defer, una
+	// transazione lasciata aperta terrebbe il lock FOR UPDATE finché la
+	// connessione non torna al pool, bloccando inutilmente ogni altro
+	// cambio di ruolo sullo stesso vault — stesso principio di
+	// startRotationOnce in keys.go.
+	defer tx.Rollback(ctx)
+
+	rows, err := tx.Query(ctx,
+		`SELECT user_id::text, role FROM vault_members WHERE vault_id = $1 FOR UPDATE`,
+		vaultID,
+	)
+	if err != nil {
+		return fmt.Errorf("pg: SetRole: lettura membri fallita: %w", err)
+	}
+	adminCount := 0
+	found := false
+	for rows.Next() {
+		var uid, role string
+		if err := rows.Scan(&uid, &role); err != nil {
+			rows.Close()
+			return fmt.Errorf("pg: SetRole: scan membri fallito: %w", err)
+		}
+		// Per la riga che stiamo per modificare, contiamo il ruolo NUOVO
+		// (newRole) che avrà dopo questa operazione, non quello attuale
+		// appena letto: è l'unico modo per rispondere alla domanda giusta
+		// ("se procedo, resta almeno un admin?"), non a quella sbagliata
+		// ("c'è già almeno un admin ora, prima del cambio?").
+		if uid == userID {
+			found = true
+			role = string(newRole)
+		}
+		if role == string(vault.RoleAdmin) {
+			adminCount++
+		}
+	}
+	rowsErr := rows.Err()
+	rows.Close()
+	if rowsErr != nil {
+		return fmt.Errorf("pg: SetRole: %w", rowsErr)
+	}
+	if !found {
+		return store.ErrNotFound
+	}
+	if adminCount == 0 {
+		return store.ErrLastAdmin
+	}
+
+	if _, err := tx.Exec(ctx,
+		`UPDATE vault_members SET role = $1 WHERE vault_id = $2 AND user_id = $3`,
+		string(newRole), vaultID, userID,
+	); err != nil {
+		return fmt.Errorf("pg: SetRole: update fallito: %w", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("pg: SetRole: %w", err)
+	}
+	return nil
 }

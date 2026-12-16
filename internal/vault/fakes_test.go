@@ -32,7 +32,7 @@ type memStore struct {
 
 	identities map[string][2]string // userID -> [publicKey, encryptedPrivateKey]
 
-	logicalMembers map[string]map[string]bool // vaultID -> set(userID)
+	logicalMembers map[string]map[string]Role // vaultID -> userID -> ruolo corrente
 
 	// activeVersion/rotatingVersion/maxVersion replicano la stessa
 	// distinzione a tre stati di vault_key_versions.status in Postgres
@@ -57,7 +57,7 @@ func newMemStore() *memStore {
 	return &memStore{
 		personalVaults:  map[string]Vault{},
 		identities:      map[string][2]string{},
-		logicalMembers:  map[string]map[string]bool{},
+		logicalMembers:  map[string]map[string]Role{},
 		activeVersion:   map[string]int{},
 		rotatingVersion: map[string]int{},
 		maxVersion:      map[string]int{},
@@ -172,13 +172,22 @@ func (m *memStore) ListLogicalMembers(ctx context.Context, vaultID string) ([]st
 	return out, nil
 }
 
+// AddLogicalMember imposta RoleCollaborator di default SOLO se l'utente non
+// è già presente: un re-add idempotente (es. il login che rilegge il gruppo
+// Keycloak /azienda) non deve mai azzerare un ruolo già assegnato in
+// precedenza — stessa idempotenza concettuale già garantita da Postgres con
+// ON CONFLICT DO NOTHING (vedi internal/store/pg/members.go), qui replicata
+// a mano perché il fake non ha un vero upsert condizionale sulla sola
+// "prima volta".
 func (m *memStore) AddLogicalMember(ctx context.Context, vaultID, userID, addedByUserID string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.logicalMembers[vaultID] == nil {
-		m.logicalMembers[vaultID] = map[string]bool{}
+		m.logicalMembers[vaultID] = map[string]Role{}
 	}
-	m.logicalMembers[vaultID][userID] = true
+	if _, ok := m.logicalMembers[vaultID][userID]; !ok {
+		m.logicalMembers[vaultID][userID] = RoleCollaborator
+	}
 	return nil
 }
 
@@ -192,7 +201,59 @@ func (m *memStore) RemoveLogicalMember(ctx context.Context, vaultID, userID stri
 func (m *memStore) IsLogicalMember(ctx context.Context, vaultID, userID string) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.logicalMembers[vaultID][userID], nil
+	_, ok := m.logicalMembers[vaultID][userID]
+	return ok, nil
+}
+
+// GetRole ritorna store.ErrNotFound se userID non è membro logico — stessa
+// semantica dell'implementazione Postgres (vedi members.go).
+func (m *memStore) GetRole(ctx context.Context, vaultID, userID string) (Role, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	role, ok := m.logicalMembers[vaultID][userID]
+	if !ok {
+		return "", store.ErrNotFound
+	}
+	return role, nil
+}
+
+func (m *memStore) ListLogicalMembersWithRoles(ctx context.Context, vaultID string) ([]MemberWithRole, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []MemberWithRole
+	for id, role := range m.logicalMembers[vaultID] {
+		out = append(out, MemberWithRole{UserID: id, Role: role})
+	}
+	return out, nil
+}
+
+// SetRole applica la stessa guardia "ultimo admin" dell'implementazione
+// Postgres (store.ErrLastAdmin se il cambio lascerebbe zero admin), ma qui
+// basta il mutex già esistente del fake: non serve un lock a livello di
+// riga separato, l'intero memStore è già serializzato da m.mu per ogni
+// operazione.
+func (m *memStore) SetRole(ctx context.Context, vaultID, userID string, newRole Role) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	members := m.logicalMembers[vaultID]
+	if _, ok := members[userID]; !ok {
+		return store.ErrNotFound
+	}
+	adminCount := 0
+	for id, role := range members {
+		effective := role
+		if id == userID {
+			effective = newRole
+		}
+		if effective == RoleAdmin {
+			adminCount++
+		}
+	}
+	if adminCount == 0 {
+		return store.ErrLastAdmin
+	}
+	members[userID] = newRole
+	return nil
 }
 
 // ---------- KeyRepo ----------

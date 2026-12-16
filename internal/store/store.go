@@ -7,8 +7,9 @@ import (
 )
 
 var (
-	ErrNotFound = errors.New("segreto non trovato")
-	ErrExists   = errors.New("id già esistente")
+	ErrNotFound  = errors.New("segreto non trovato")
+	ErrExists    = errors.New("id già esistente")
+	ErrLastAdmin = errors.New("ultimo amministratore del vault: operazione rifiutata")
 )
 
 // Store salva un segreto cifrato in attesa che qualcuno lo legga.

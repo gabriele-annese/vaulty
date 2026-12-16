@@ -14,6 +14,11 @@ import (
 // ben sotto questo margine; stesso principio di maxIdentityBodyBytes.
 const maxMemberKeyBodyBytes = 4 << 10
 
+// maxMemberRoleBodyBytes limita il body di PUT .../members/{userID}/role:
+// il body è un solo slug breve ({"role":"admin"|"collaborator"|"reader"}),
+// 1 KiB è già largamente abbondante — stesso principio di maxMemberKeyBodyBytes.
+const maxMemberRoleBodyBytes = 1 << 10
+
 // getCompanyVault implementa GET /api/vault/company: crea il vault
 // aziendale al volo se non esiste ancora (EnsureCompany è pensata per
 // essere chiamata ripetutamente senza effetti collaterali) e ritorna lo
@@ -135,8 +140,16 @@ func (s *Server) resolveCompanyKeyVersion(w http.ResponseWriter, r *http.Request
 // conoscere la sua chiave pubblica. Non è un segreto (è pensata per essere
 // condivisa), ma non c'è motivo di esporla fuori dal team aziendale, quindi
 // resta dietro RequireCompanyMember come le altre rotte di questo file.
+//
+// Admin-only (vedi requireCompanyRole sotto): questa rotta è utile SOLO come
+// precursore di putMemberKey per un altro membro (bisogna conoscerne la
+// chiave pubblica per wrappargli la chiave di vault) — da quando
+// putMemberKey verso un altro utente è admin-only, non ha più senso
+// lasciare questa aperta a ruoli che poi non potrebbero comunque completare
+// l'operazione per cui serve.
 func (s *Server) getMemberPublicKey(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.requireCompanyMember(w, r); !ok {
+	sess, ok := s.requireCompanyMember(w, r)
+	if !ok {
 		return
 	}
 
@@ -145,6 +158,9 @@ func (s *Server) getMemberPublicKey(w http.ResponseWriter, r *http.Request) {
 	v, err := s.vaults.EnsureCompany(r.Context())
 	if err != nil {
 		s.internalErr(w, "getMemberPublicKey: EnsureCompany fallita", err)
+		return
+	}
+	if !s.requireCompanyRole(w, r, sess, v.ID, RoleAdmin) {
 		return
 	}
 	isMember, err := s.members.IsLogicalMember(r.Context(), v.ID, targetUserID)
@@ -190,9 +206,9 @@ func (s *Server) listCompanyMembers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	logical, err := s.members.ListLogicalMembers(r.Context(), v.ID)
+	logical, err := s.members.ListLogicalMembersWithRoles(r.Context(), v.ID)
 	if err != nil {
-		s.internalErr(w, "listCompanyMembers: ListLogicalMembers fallita", err)
+		s.internalErr(w, "listCompanyMembers: ListLogicalMembersWithRoles fallita", err)
 		return
 	}
 
@@ -221,10 +237,11 @@ func (s *Server) listCompanyMembers(w http.ResponseWriter, r *http.Request) {
 	type memberView struct {
 		UserID string `json:"user_id"`
 		HasKey bool   `json:"has_key"`
+		Role   string `json:"role"`
 	}
 	out := make([]memberView, len(logical))
-	for i, id := range logical {
-		out[i] = memberView{UserID: id, HasKey: ver > 0 && !missing[id]}
+	for i, mem := range logical {
+		out[i] = memberView{UserID: mem.UserID, HasKey: ver > 0 && !missing[mem.UserID], Role: string(mem.Role)}
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -284,6 +301,19 @@ func (s *Server) putMemberKey(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.internalErr(w, "putMemberKey: EnsureCompany fallita", err)
 		return
+	}
+
+	// Autorizzazione PRIMA della precondizione crittografica sotto: se il
+	// chiamante sta caricando una chiave per QUALCUN ALTRO (non per sé
+	// stesso — autoabilitarsi resta aperto a tutti, vedi i casi più sotto),
+	// deve essere Amministratore. Un non-admin riceve così un 403 pulito e
+	// immediato invece di un esito che dipenderebbe dallo stato
+	// crittografico corrente (es. un 409 "chiave già stabilita" che non
+	// c'entra nulla col vero motivo del rifiuto).
+	if targetUserID != sess.UserID {
+		if !s.requireCompanyRole(w, r, sess, v.ID, RoleAdmin) {
+			return
+		}
 	}
 
 	active, err := s.keys.CurrentVersion(r.Context(), v.ID)
@@ -446,6 +476,20 @@ func (s *Server) putMemberKey(w http.ResponseWriter, r *http.Request) {
 			s.internalErr(w, "putMemberKey: CompleteRotation (prima versione) fallita", err)
 			return
 		}
+
+		// Auto-promozione del primo bootstrapper ad Amministratore: chi
+		// stabilisce la primissima versione della chiave è, per
+		// costruzione, l'unico membro verificato che esista in questo
+		// momento (vedi il caso "ver == 0" sopra: solo per sé stessi) —
+		// deve quindi diventare l'Amministratore iniziale, altrimenti il
+		// vault aziendale nascerebbe senza nessuno autorizzato a gestire
+		// membri/ruoli/rotazioni. Promuovere *a* admin non può mai
+		// scatenare store.ErrLastAdmin (quell'errore scatta solo togliendo
+		// l'ultimo admin, mai aggiungendone uno).
+		if err := s.members.SetRole(r.Context(), v.ID, sess.UserID, RoleAdmin); err != nil {
+			s.internalErr(w, "putMemberKey: SetRole (auto-promozione bootstrap) fallita", err)
+			return
+		}
 	}
 
 	s.auditRecord(r.Context(), AuditEvent{
@@ -457,6 +501,94 @@ func (s *Server) putMemberKey(w http.ResponseWriter, r *http.Request) {
 	})
 
 	writeJSON(w, http.StatusOK, map[string]any{"key_version": ver})
+}
+
+type memberRoleReq struct {
+	Role string `json:"role"`
+}
+
+// putMemberRole implementa PUT /api/vault/company/members/{userID}/role:
+// cambia il ruolo di un membro logico esistente. Admin-only (solo un
+// Amministratore può cambiare il ruolo di un altro membro, vedi la matrice
+// dei permessi in .plan/DECISIONS.md D38) — a differenza di putMemberKey,
+// qui non esiste alcun caso di "cambio per sé stessi" permesso a tutti: il
+// frontend disabilita esplicitamente il proprio controllo di ruolo nella
+// propria riga ("non puoi cambiare il tuo stesso ruolo"), ma lo facciamo
+// rispettare anche qui lato server — requireCompanyRole(..., RoleAdmin)
+// sotto non fa distinzione fra "sto cambiando il mio ruolo" e "quello di un
+// altro", è sempre admin-only.
+//
+// Validazione dei 3 slug prima di toccare lo storage (400 su un valore che
+// non è uno dei tre ruoli noti): un valore arbitrario scriverebbe comunque
+// nel CHECK constraint lato database (vedi la migrazione
+// 0002_vault_member_roles.sql), ma farlo fallire prima, con un messaggio
+// chiaro, evita di propagare un errore SQL grezzo al client.
+func (s *Server) putMemberRole(w http.ResponseWriter, r *http.Request) {
+	sess, ok := s.requireCompanyMember(w, r)
+	if !ok {
+		return
+	}
+
+	targetUserID := r.PathValue("userID")
+
+	v, err := s.vaults.EnsureCompany(r.Context())
+	if err != nil {
+		s.internalErr(w, "putMemberRole: EnsureCompany fallita", err)
+		return
+	}
+
+	if !s.requireCompanyRole(w, r, sess, v.ID, RoleAdmin) {
+		return
+	}
+
+	var req memberRoleReq
+	if !decodeJSON(w, r, maxMemberRoleBodyBytes, &req) {
+		return
+	}
+	newRole := Role(req.Role)
+	if newRole != RoleAdmin && newRole != RoleCollaborator && newRole != RoleReader {
+		writeErr(w, http.StatusBadRequest, "role deve essere uno tra admin, collaborator, reader")
+		return
+	}
+
+	isMember, err := s.members.IsLogicalMember(r.Context(), v.ID, targetUserID)
+	if err != nil {
+		s.internalErr(w, "putMemberRole: IsLogicalMember fallita", err)
+		return
+	}
+	if !isMember {
+		writeErr(w, http.StatusNotFound, "utente non trovato tra i membri")
+		return
+	}
+
+	// Letto PRIMA del cambio: serve solo per l'audit (old_role/new_role),
+	// non per decidere se procedere — quella decisione la prende SetRole
+	// stessa, a livello transazionale (vedi il suo commento in
+	// internal/store/pg/members.go).
+	oldRole, err := s.members.GetRole(r.Context(), v.ID, targetUserID)
+	if err != nil {
+		s.internalErr(w, "putMemberRole: GetRole (per audit) fallita", err)
+		return
+	}
+
+	if err := s.members.SetRole(r.Context(), v.ID, targetUserID, newRole); err != nil {
+		if errors.Is(err, store.ErrLastAdmin) {
+			writeErr(w, http.StatusConflict, "non puoi togliere il ruolo di amministratore all'ultimo amministratore rimasto")
+			return
+		}
+		s.internalErr(w, "putMemberRole: SetRole fallita", err)
+		return
+	}
+
+	s.auditRecord(r.Context(), AuditEvent{
+		ActorUserID:  sess.UserID,
+		Action:       "vault.company.role_changed",
+		VaultID:      strPtr(v.ID),
+		TargetUserID: strPtr(targetUserID),
+		Metadata:     map[string]any{"old_role": string(oldRole), "new_role": string(newRole)},
+	})
+
+	writeJSON(w, http.StatusOK, map[string]any{"role": string(newRole)})
 }
 
 // companyVaultID è il piccolo helper comune alle rotte sugli elementi del
@@ -494,6 +626,9 @@ func (s *Server) createCompanyItem(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if !s.requireCompanyRole(w, r, sess, vaultID, RoleAdmin, RoleCollaborator) {
+		return
+	}
 	s.createItem(w, r, vaultID, sess.UserID)
 }
 
@@ -518,6 +653,9 @@ func (s *Server) updateCompanyItem(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if !s.requireCompanyRole(w, r, sess, vaultID, RoleAdmin, RoleCollaborator) {
+		return
+	}
 	s.updateItem(w, r, vaultID, sess.UserID, r.PathValue("id"))
 }
 
@@ -528,6 +666,9 @@ func (s *Server) deleteCompanyItem(w http.ResponseWriter, r *http.Request) {
 	}
 	vaultID, ok := s.companyVaultID(w, r)
 	if !ok {
+		return
+	}
+	if !s.requireCompanyRole(w, r, sess, vaultID, RoleAdmin, RoleCollaborator) {
 		return
 	}
 	s.deleteItem(w, r, vaultID, sess.UserID, r.PathValue("id"))

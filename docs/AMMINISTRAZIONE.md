@@ -68,6 +68,26 @@ in chiaro prima di essere rimosso, nessuna rotazione di chiave può
 condivisione di segreti, non specifico di Vaulty (vedi anche
 `docs/THREAT_MODEL.md`, non-garanzie).
 
+## Ultimo amministratore rimosso dal gruppo `/azienda`
+
+Il vault aziendale ha tre ruoli (Amministratore, Collaboratore, Lettore,
+vedi D38 in `.plan/DECISIONS.md`) e una guardia che rifiuta (409) qualunque
+cambio di ruolo esplicito in-app che lascerebbe il vault senza nemmeno un
+Amministratore. Questa guardia copre **solo** i cambi di ruolo fatti dalla
+UI/API di Vaulty — **non** la rimozione automatica guidata da Keycloak: se
+l'unico Amministratore rimasto viene tolto dal gruppo `/azienda` (o
+disabilitato, o eliminato), Vaulty non ha modo di intercettare quell'evento
+e promuovere qualcun altro al suo posto.
+
+**Recupero**: stessa categoria degli altri recuperi manuali descritti in
+questo documento — serve un intervento diretto sul database:
+
+```sql
+UPDATE vault_members SET role = 'admin'
+WHERE vault_id = (SELECT id FROM vaults WHERE kind = 'company')
+  AND user_id = '<uuid del nuovo amministratore>';
+```
+
 ## Log di audit
 
 Ogni operazione sensibile (onboarding identità, cambio passphrase, lettura

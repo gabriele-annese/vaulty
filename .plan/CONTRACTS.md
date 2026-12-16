@@ -286,8 +286,9 @@ func (s *Server) Routes() http.Handler
 // PATCH  /api/vault/personal/items/{id}          — aggiorna ciphertext
 // DELETE /api/vault/personal/items/{id}          — elimina
 // GET    /api/vault/company                      — stato
-// GET    /api/vault/company/members              — membri logici + chi ha/non ha chiave alla versione corrente
-// POST   /api/vault/company/members/{userID}/key — carica wrapped_key per un membro in attesa (richiede che il chiamante sia già abilitato alla versione corrente)
+// GET    /api/vault/company/members              — membri logici + chi ha/non ha chiave alla versione corrente + ruolo (D38: admin/collaborator/reader)
+// POST   /api/vault/company/members/{userID}/key — carica wrapped_key per un membro in attesa (richiede che il chiamante sia già abilitato alla versione corrente; verso un ALTRO membro, admin-only, D38)
+// PUT    /api/vault/company/members/{userID}/role — cambia il ruolo di un membro (admin-only, D38; 409 se rimuoverebbe l'ultimo admin)
 // GET/POST/PATCH/DELETE /api/vault/company/items[/...] — stesse semantiche di personal
 // POST   /api/vault/company/rotate               — avvia/continua una rotazione (idempotente)
 // GET    /api/vault/company/rotate/pending-items — elenco item ancora alla vecchia versione
