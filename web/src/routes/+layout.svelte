@@ -48,6 +48,15 @@
 		void session.ensureLoaded();
 	});
 
+	// Ricarica il timeout di blocco automatico per l'utente CORRENTE ogni volta che
+	// session.user cambia (login, logout, o switch di account sullo stesso browser): la
+	// preferenza è per-account, non per-dispositivo (vedi il commento in testa a
+	// vault-idle-prefs.svelte.ts — bug reale, due account sullo stesso browser si
+	// "passavano" a vicenda lo stesso valore prima di questa correzione).
+	$effect(() => {
+		vaultIdlePrefs.loadForUser(session.user?.user_id ?? null);
+	});
+
 	// Blocco automatico per inattività (vedi #lib/state/vault-idle-prefs.svelte.ts): montato
 	// qui nel layout radice, non in routes/vault/+layout.svelte, perché il materiale
 	// crittografico resta in memoria in vaultKeys (singleton condiviso) indipendentemente da

@@ -176,3 +176,29 @@ automaticamente all'avvio di `app` (`pg.Migrate`, prima di qualunque altra
 cosa) — un rollback a una versione precedente **non annulla** migrazioni già
 applicate da una versione più recente: se un downgrade del genere è
 necessario, valutare prima se lo schema è compatibile all'indietro.
+
+## Modalità manutenzione
+
+Non serve alcuna configurazione dedicata: `deploy/Caddyfile` mostra già
+automaticamente `deploy/caddy/pages/maintenance.html` (pagina statica,
+nessuna dipendenza da `app` o dal database) ogni volta che `app` non
+risponde (502/503/504) — è lo stesso meccanismo che entra in gioco da solo
+durante un deploy o un riavvio imprevisto.
+
+Per attivarla deliberatamente (es. prima di una migrazione delicata), sul
+server:
+
+```bash
+cd deploy
+docker compose -f compose.prod.yml --env-file .env stop app
+```
+
+Caddy resta su (dominio/TLS continuano a funzionare) e, non trovando `app`,
+mostra la pagina di manutenzione a chiunque visiti il sito. Postgres, Redis
+e Keycloak restano accesi: nessun dato toccato, è solo `app` a fermarsi.
+
+Per tornare online:
+
+```bash
+docker compose -f compose.prod.yml --env-file .env start app
+```
