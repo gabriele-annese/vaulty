@@ -54,7 +54,20 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-    networks: [backend]
+    # Anche "edge", non solo "backend": bug reale trovato in produzione.
+    # VAULTY_KEYCLOAK_ISSUER_URL punta al dominio PUBBLICO (deve farlo: è
+    # l'issuer che finisce nei token, e authorization_endpoint dev'essere
+    # raggiungibile dal browser dell'utente, non solo da "app") — quindi
+    # oidc.NewProvider (discovery) e lo scambio del code/token in
+    # handleCallback fanno una richiesta in USCITA verso quell'URL pubblico
+    # da dentro "app" stesso, non solo verso "keycloak:8080" sulla rete
+    # interna. "backend" è internal:true (nessuna rotta verso internet):
+    # senza "edge", quella richiesta in uscita falliva sempre con
+    # *url.Error, un 500 su ogni /auth/login. Restare anche su "edge" NON
+    # espone "app" all'host/internet in entrata: nessun "ports:" è
+    # dichiarato qui, è "ports:" (non l'appartenenza a una rete) a
+    # determinare cosa è raggiungibile dall'host — solo "caddy" ce l'ha.
+    networks: [backend, edge]
     read_only: true
     cap_drop: ["ALL"]
     security_opt: ["no-new-privileges:true"]
