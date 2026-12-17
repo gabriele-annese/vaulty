@@ -81,7 +81,7 @@
 		{/if}
 	</div>
 
-	<div class="flex items-center justify-between gap-2">
+	<div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-2">
 		{#if searching}
 			<p class="text-muted-foreground min-w-0 truncate text-sm">
 				Risultati per «{search.trim()}»

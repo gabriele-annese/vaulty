@@ -18,6 +18,7 @@
 	import { Alert, AlertTitle, AlertDescription } from '#lib/components/ui/alert/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import SegmentedControl from '#lib/components/segmented-control.svelte';
+	import Mascot from '#lib/components/mascot.svelte';
 	import { toast } from 'svelte-sonner';
 	import CopyIcon from '@lucide/svelte/icons/copy';
 	import CheckIcon from '@lucide/svelte/icons/check';
@@ -259,7 +260,10 @@
 	{:else}
 		<Card>
 			<CardHeader>
-				<CardTitle>Il link è pronto</CardTitle>
+				<div class="flex items-center gap-2">
+					<Mascot variant="bust" class="size-8" />
+					<CardTitle>Il link è pronto</CardTitle>
+				</div>
 				<CardDescription>
 					{#if distruzioneSceltaPerQuestoLink}
 						Il link funziona una sola volta: appena viene aperto e il contenuto viene mostrato,

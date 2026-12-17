@@ -129,14 +129,14 @@
 </script>
 
 <div class="flex flex-col gap-6">
-	<h1 class="text-2xl font-semibold">Impostazioni</h1>
+	<h1 class="text-2xl font-bold tracking-tight">Impostazioni</h1>
 
 	<Card>
 		<CardHeader>
 			<CardTitle>Tema</CardTitle>
 			<CardDescription>Scegli come vuoi vedere Vaulty su questo dispositivo.</CardDescription>
 		</CardHeader>
-		<CardContent class="flex gap-2">
+		<CardContent class="flex-row flex-wrap gap-2">
 			{#each OPZIONI_TEMA as opzione (opzione.value)}
 				<Button
 					variant={userPrefersMode.current === opzione.value ? 'default' : 'outline'}
