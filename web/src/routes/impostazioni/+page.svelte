@@ -26,6 +26,7 @@
 	import { session } from '#lib/state/session.svelte.ts';
 	import { getIdentity, changePassphrase, type Identity } from '#lib/api/identity.ts';
 	import { decryptPrivateKey, encryptPrivateKey } from '#lib/crypto/vault.ts';
+	import { vaultIdlePrefs } from '#lib/state/vault-idle-prefs.svelte.ts';
 
 	// ---------- Tema ----------
 
@@ -34,6 +35,28 @@
 		{ value: 'dark', label: 'Scuro' },
 		{ value: 'system', label: 'Automatico' }
 	];
+
+	// ---------- Blocco automatico per inattività ----------
+	//
+	// Un solo timeout, non uno separato per vault personale/aziendale: entrambi condividono la
+	// STESSA identità (vedi la Card "Cambia la passphrase" sotto), quindi vaultKeys.lock()
+	// (fatto scattare da routes/+layout.svelte) li riblocca sempre insieme — avere due valori
+	// configurabili indipendenti non cambierebbe mai il comportamento osservabile.
+	let idleMinutesInput = $state(String(vaultIdlePrefs.minutes));
+	let idleMessaggio = $state<string | null>(null);
+
+	function salvaIdleTimeout(e: SubmitEvent) {
+		e.preventDefault();
+		idleMessaggio = null;
+		const n = Number(idleMinutesInput);
+		if (!Number.isFinite(n) || n < 1) {
+			idleMessaggio = 'Inserisci un numero di minuti di almeno 1.';
+			return;
+		}
+		vaultIdlePrefs.setMinutes(Math.floor(n));
+		idleMinutesInput = String(vaultIdlePrefs.minutes);
+		idleMessaggio = 'Salvato.';
+	}
 
 	// ---------- Identità / cambio passphrase ----------
 	//
@@ -151,6 +174,35 @@
 
 	<Card>
 		<CardHeader>
+			<CardTitle>Blocco automatico</CardTitle>
+			<CardDescription>
+				Dopo quanti minuti di inattività richiedere di nuovo la passphrase, bloccando sia il
+				vault personale sia quello aziendale (condividono la stessa identità).
+			</CardDescription>
+		</CardHeader>
+		<CardContent>
+			<form class="flex flex-col gap-3 sm:flex-row sm:items-end" onsubmit={salvaIdleTimeout}>
+				<div class="flex flex-col gap-1.5">
+					<Label for="idle-timeout-minuti">Minuti di inattività</Label>
+					<Input
+						id="idle-timeout-minuti"
+						type="number"
+						min="1"
+						step="1"
+						class="w-32"
+						bind:value={idleMinutesInput}
+					/>
+				</div>
+				<Button type="submit" size="sm">Salva</Button>
+				{#if idleMessaggio}
+					<p class="text-sm text-muted-foreground">{idleMessaggio}</p>
+				{/if}
+			</form>
+		</CardContent>
+	</Card>
+
+	<Card>
+		<CardHeader>
 			<CardTitle>Account</CardTitle>
 			<CardDescription>Il tuo accesso a Vaulty.</CardDescription>
 		</CardHeader>
@@ -167,7 +219,8 @@
 			<CardTitle>Cambia la passphrase del vault</CardTitle>
 			<CardDescription>
 				La passphrase serve a sbloccare la tua chiave privata su questo e sugli altri
-				dispositivi: non viene mai inviata al server in chiaro.
+				dispositivi: non viene mai inviata al server in chiaro. È una sola per entrambi i
+				vault (personale e aziendale): non esistono due passphrase separate da ricordare.
 			</CardDescription>
 		</CardHeader>
 		<CardContent class="flex flex-col gap-4">

@@ -810,6 +810,46 @@ func TestCompanyMemberPublicKey(t *testing.T) {
 	}
 }
 
+// GET /api/vault/company/members include l'anagrafica (email/display_name)
+// di ciascun membro, quando nota — usata dal frontend per mostrare un nome
+// riconoscibile invece del solo user_id. Un membro senza anagrafica
+// registrata (carol, qui) riceve semplicemente campi vuoti: il fallback a
+// mostrare l'id resta responsabilità del frontend, non di questa rotta.
+func TestListCompanyMembers_IncludesDisplayInfo(t *testing.T) {
+	ts := newTestServer()
+	admin := newSession("admin", true)
+	ts.addCompanyMemberWithRole(t, "admin", RoleAdmin)
+	ts.addCompanyMember(t, "carol")
+
+	ts.store.setDisplayInfo("admin", UserDisplayInfo{Email: "admin@vaulty.test", DisplayName: "Admin Dev"})
+
+	rr := ts.do(t, admin, "GET", "/api/vault/company/members", nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("GET members: status = %d, body = %s", rr.Code, rr.Body)
+	}
+
+	var got struct {
+		Members []struct {
+			UserID      string `json:"user_id"`
+			Email       string `json:"email"`
+			DisplayName string `json:"display_name"`
+		} `json:"members"`
+	}
+	decodeBody(t, rr, &got)
+
+	byID := map[string]struct{ Email, DisplayName string }{}
+	for _, m := range got.Members {
+		byID[m.UserID] = struct{ Email, DisplayName string }{m.Email, m.DisplayName}
+	}
+
+	if admin := byID["admin"]; admin.Email != "admin@vaulty.test" || admin.DisplayName != "Admin Dev" {
+		t.Fatalf("anagrafica admin inattesa: %+v", admin)
+	}
+	if carol := byID["carol"]; carol.Email != "" || carol.DisplayName != "" {
+		t.Fatalf("anagrafica carol attesa vuota (nessuna registrata), ottenuto: %+v", carol)
+	}
+}
+
 // ---------------------------------------------------------------------
 // PUT /api/me/identity/passphrase: cambia SOLO la chiave privata cifrata,
 // mai la pubblica; richiede che un'identità esista già (404 altrimenti);

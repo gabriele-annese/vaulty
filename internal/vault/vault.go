@@ -71,10 +71,22 @@ type VaultRepo interface {
 	EnsureCompany(ctx context.Context) (Vault, error)
 }
 
-// UserKeyRepo gestisce l'identità crittografica dell'utente (la sua coppia
-// di chiavi X25519, vedi "Identità utente" in docs/VAULT_FORMAT.md): la
-// chiave pubblica in chiaro e la chiave privata cifrata con la passphrase
-// dell'utente (blob `pk1.…`, opaco per noi).
+// UserDisplayInfo è l'anagrafica minima, non crittografica, di un utente —
+// usata SOLO per mostrare "chi è" nella UI (es. "Membri" del vault
+// aziendale), MAI per decisioni di autorizzazione (quelle restano
+// IsLogicalMember/Role). Campi vuoti se non impostati (colonne nullable di
+// users, vedi 0001_initial.sql).
+type UserDisplayInfo struct {
+	Email       string
+	DisplayName string
+}
+
+// UserKeyRepo gestisce l'identità dell'utente sulla tabella users: la coppia
+// di chiavi crittografiche X25519 (vedi "Identità utente" in
+// docs/VAULT_FORMAT.md — chiave pubblica in chiaro, chiave privata cifrata
+// con la passphrase dell'utente, blob `pk1.…` opaco per noi) e la sua
+// anagrafica minima non crittografica (email/nome, mai usata per
+// autorizzare nulla).
 type UserKeyRepo interface {
 	// SetIdentity salva l'identità UNA SOLA VOLTA: store.ErrExists se
 	// l'utente ne ha già una. Non è un limite tecnico ma una garanzia di
@@ -95,6 +107,15 @@ type UserKeyRepo interface {
 	// wrappati per questo utente (vault personale e aziendale) sono legati
 	// a quella chiave pubblica — cambiarla li renderebbe tutti inutilizzabili.
 	UpdatePrivateKey(ctx context.Context, userID, newEncryptedPrivateKey string) error
+
+	// GetDisplayInfo risolve l'anagrafica di un insieme di userID in una
+	// sola query batch — pensata per listCompanyMembers, che altrimenti
+	// dovrebbe fare N query separate per mostrare email/nome di ogni membro.
+	// Nessuna voce nella mappa di ritorno per un userID inesistente (non è
+	// un errore: un membro logico può referenziare un utente Keycloak che
+	// non ha più una riga corrispondente, caso limite non bloccante per la
+	// sola visualizzazione).
+	GetDisplayInfo(ctx context.Context, userIDs []string) (map[string]UserDisplayInfo, error)
 }
 
 // MembershipRepo gestisce l'appartenenza LOGICA a un vault (aziendale):

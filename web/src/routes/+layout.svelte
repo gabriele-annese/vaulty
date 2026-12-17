@@ -9,6 +9,8 @@
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import Mascot from '#lib/components/mascot.svelte';
 	import { session } from '#lib/state/session.svelte.ts';
+	import { vaultKeys } from '#lib/state/vault-keys.svelte.ts';
+	import { vaultIdlePrefs } from '#lib/state/vault-idle-prefs.svelte.ts';
 
 	let { children }: LayoutProps = $props();
 
@@ -44,6 +46,44 @@
 	// aspettare che non sia più 'unknown'.
 	onMount(() => {
 		void session.ensureLoaded();
+	});
+
+	// Blocco automatico per inattività (vedi #lib/state/vault-idle-prefs.svelte.ts): montato
+	// qui nel layout radice, non in routes/vault/+layout.svelte, perché il materiale
+	// crittografico resta in memoria in vaultKeys (singleton condiviso) indipendentemente da
+	// quale pagina si sta visitando — l'inattività deve contare anche su /condividi o
+	// /impostazioni, non solo dentro /vault/*.
+	//
+	// vaultKeys.lock() azzera identityPrivateKey (oltre a entrambe le chiavi di vault): è
+	// quello che fa scattare di nuovo la richiesta di passphrase nel gate reattivo di
+	// routes/vault/+layout.svelte ({#if vaultKeys.isUnlocked}) — e dato che
+	// routes/vault/aziendale è annidato sotto quello stesso layout, viene ribloccato
+	// automaticamente insieme, senza bisogno di alcuna logica dedicata in quella pagina.
+	$effect(() => {
+		if (!vaultKeys.isUnlocked) return;
+
+		// Azzerato qui, non prima: evita un blocco istantaneo se l'utente è rimasto a lungo
+		// sulla schermata della passphrase PRIMA di sbloccare con successo.
+		let lastActivity = Date.now();
+		const bumpActivity = () => {
+			lastActivity = Date.now();
+		};
+
+		window.addEventListener('pointerdown', bumpActivity);
+		window.addEventListener('keydown', bumpActivity);
+
+		const interval = setInterval(() => {
+			const idleMs = Date.now() - lastActivity;
+			if (idleMs >= vaultIdlePrefs.minutes * 60_000) {
+				vaultKeys.lock();
+			}
+		}, 15_000);
+
+		return () => {
+			window.removeEventListener('pointerdown', bumpActivity);
+			window.removeEventListener('keydown', bumpActivity);
+			clearInterval(interval);
+		};
 	});
 </script>
 

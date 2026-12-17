@@ -121,6 +121,40 @@ func (uk *UserKeys) UpdatePrivateKey(ctx context.Context, userID, newEncryptedPr
 	return nil
 }
 
+// GetDisplayInfo risolve email/display_name per un insieme di userID in una
+// sola query batch (vedi vault.UserKeyRepo.GetDisplayInfo). Uno slice vuoto
+// in input non esegue alcuna query: ANY('{}') sarebbe comunque corretto, ma
+// evitarlo del tutto evita una query a vuoto nel caso comune "vault senza
+// membri aggiuntivi".
+func (uk *UserKeys) GetDisplayInfo(ctx context.Context, userIDs []string) (map[string]vault.UserDisplayInfo, error) {
+	out := map[string]vault.UserDisplayInfo{}
+	if len(userIDs) == 0 {
+		return out, nil
+	}
+
+	rows, err := uk.pool.Query(ctx,
+		`SELECT id::text, email, display_name FROM users WHERE id = ANY($1)`,
+		userIDs,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("pg: GetDisplayInfo: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var id string
+		var email, displayName sql.NullString
+		if err := rows.Scan(&id, &email, &displayName); err != nil {
+			return nil, fmt.Errorf("pg: GetDisplayInfo: scan: %w", err)
+		}
+		out[id] = vault.UserDisplayInfo{Email: email.String, DisplayName: displayName.String}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("pg: GetDisplayInfo: %w", err)
+	}
+	return out, nil
+}
+
 // GetPublicKey legge solo la chiave pubblica di userID: usata da altri
 // membri per wrappare una chiave di vault per lui (schema vk1.… di
 // docs/VAULT_FORMAT.md). Stessa semantica di ErrNotFound di GetIdentity

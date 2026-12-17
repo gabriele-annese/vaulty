@@ -21,6 +21,8 @@ export interface CompanyMember {
 	userId: string;
 	hasKey: boolean;
 	role: CompanyMemberRole;
+	email: string;
+	displayName: string;
 }
 
 export interface CompanyMembersList {
@@ -122,11 +124,23 @@ export async function listCompanyMembers(): Promise<CompanyMembersList> {
 	}
 	const body = (await res.json()) as {
 		key_version: number;
-		members: { user_id: string; has_key: boolean; role: CompanyMemberRole }[];
+		members: {
+			user_id: string;
+			has_key: boolean;
+			role: CompanyMemberRole;
+			email: string;
+			display_name: string;
+		}[];
 	};
 	return {
 		keyVersion: body.key_version,
-		members: body.members.map((m) => ({ userId: m.user_id, hasKey: m.has_key, role: m.role }))
+		members: body.members.map((m) => ({
+			userId: m.user_id,
+			hasKey: m.has_key,
+			role: m.role,
+			email: m.email,
+			displayName: m.display_name
+		}))
 	};
 }
 

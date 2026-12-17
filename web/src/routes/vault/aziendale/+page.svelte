@@ -585,6 +585,20 @@
 		return 'outline';
 	}
 
+	/**
+	 * Nome da mostrare per un membro: preferisce il nome visualizzato, poi l'email, e solo come
+	 * ultima risorsa l'id grezzo (fallback mai peggiore di prima, per un membro senza
+	 * anagrafica registrata — vedi internal/vault/company.go::listCompanyMembers).
+	 */
+	function memberLabel(membro: CompanyMember): string {
+		return membro.displayName || membro.email || membro.userId;
+	}
+
+	/** Iniziali per l'avatar: dalle prime due lettere dell'etichetta mostrata, non dell'id. */
+	function memberInitials(membro: CompanyMember): string {
+		return memberLabel(membro).slice(0, 2).toUpperCase();
+	}
+
 	let membri = $state<CompanyMember[]>([]);
 	let membriCaricamento = $state(false);
 	let membriErrore = $state<string | null>(null);
@@ -1014,9 +1028,9 @@
 											<div
 												class="bg-muted flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-medium"
 											>
-												{isSelf ? 'Tu' : membro.userId.slice(0, 2).toUpperCase()}
+												{isSelf ? 'Tu' : memberInitials(membro)}
 											</div>
-											<span class="text-sm">{isSelf ? 'Tu' : membro.userId}</span>
+											<span class="text-sm">{isSelf ? 'Tu' : memberLabel(membro)}</span>
 											<Badge variant={roleBadgeVariant(membro.role)}>{roleLabel(membro.role)}</Badge>
 											{#if membro.hasKey}
 												<Badge variant="secondary">Pronto</Badge>
@@ -1030,7 +1044,7 @@
 													options={roleOptions}
 													value={membro.role}
 													disabled={ruoloInCorsoId === membro.userId || isSelf}
-													ariaLabel={`Ruolo di ${isSelf ? 'te stesso' : membro.userId}`}
+													ariaLabel={`Ruolo di ${isSelf ? 'te stesso' : memberLabel(membro)}`}
 													onchange={(v) => cambiaRuolo(membro.userId, v)}
 												/>
 												{#if !isSelf && !membro.hasKey}
@@ -1136,9 +1150,9 @@
 													<div
 														class="bg-muted flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-medium"
 													>
-														{isSelf ? 'Tu' : membro.userId.slice(0, 2).toUpperCase()}
+														{isSelf ? 'Tu' : memberInitials(membro)}
 													</div>
-													<span class="text-sm">{isSelf ? 'Tu' : membro.userId}</span>
+													<span class="text-sm">{isSelf ? 'Tu' : memberLabel(membro)}</span>
 													<Badge variant={roleBadgeVariant(membro.role)}>{roleLabel(membro.role)}</Badge>
 													<Badge variant="outline">In attesa di accesso</Badge>
 												</div>
@@ -1148,7 +1162,7 @@
 															options={roleOptions}
 															value={membro.role}
 															disabled={ruoloInCorsoId === membro.userId || isSelf}
-															ariaLabel={`Ruolo di ${isSelf ? 'te stesso' : membro.userId}`}
+															ariaLabel={`Ruolo di ${isSelf ? 'te stesso' : memberLabel(membro)}`}
 															onchange={(v) => cambiaRuolo(membro.userId, v)}
 														/>
 														{#if !isSelf}

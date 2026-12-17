@@ -30,7 +30,8 @@ type memStore struct {
 	companyVault   *Vault
 	nextVaultID    int
 
-	identities map[string][2]string // userID -> [publicKey, encryptedPrivateKey]
+	identities  map[string][2]string       // userID -> [publicKey, encryptedPrivateKey]
+	displayInfo map[string]UserDisplayInfo // userID -> anagrafica (facoltativa, vedi setDisplayInfo)
 
 	logicalMembers map[string]map[string]Role // vaultID -> userID -> ruolo corrente
 
@@ -57,6 +58,7 @@ func newMemStore() *memStore {
 	return &memStore{
 		personalVaults:  map[string]Vault{},
 		identities:      map[string][2]string{},
+		displayInfo:     map[string]UserDisplayInfo{},
 		logicalMembers:  map[string]map[string]Role{},
 		activeVersion:   map[string]int{},
 		rotatingVersion: map[string]int{},
@@ -158,6 +160,29 @@ func (m *memStore) UpdatePrivateKey(ctx context.Context, userID, newEncryptedPri
 	}
 	m.identities[userID] = [2]string{id[0], newEncryptedPrivateKey}
 	return nil
+}
+
+// setDisplayInfo imposta l'anagrafica fake di userID, per i test che devono
+// verificare che listCompanyMembers la esponga. Senza chiamarla, un utente
+// semplicemente non compare nella mappa ritornata da GetDisplayInfo (stesso
+// comportamento dell'implementazione Postgres per un id senza riga/colonne
+// nulle).
+func (m *memStore) setDisplayInfo(userID string, info UserDisplayInfo) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.displayInfo[userID] = info
+}
+
+func (m *memStore) GetDisplayInfo(ctx context.Context, userIDs []string) (map[string]UserDisplayInfo, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := map[string]UserDisplayInfo{}
+	for _, id := range userIDs {
+		if info, ok := m.displayInfo[id]; ok {
+			out[id] = info
+		}
+	}
+	return out, nil
 }
 
 // ---------- MembershipRepo ----------

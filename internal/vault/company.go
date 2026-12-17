@@ -234,14 +234,33 @@ func (s *Server) listCompanyMembers(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	ids := make([]string, len(logical))
+	for i, mem := range logical {
+		ids[i] = mem.UserID
+	}
+	displayInfo, err := s.userKeys.GetDisplayInfo(r.Context(), ids)
+	if err != nil {
+		s.internalErr(w, "listCompanyMembers: GetDisplayInfo fallita", err)
+		return
+	}
+
 	type memberView struct {
-		UserID string `json:"user_id"`
-		HasKey bool   `json:"has_key"`
-		Role   string `json:"role"`
+		UserID      string `json:"user_id"`
+		HasKey      bool   `json:"has_key"`
+		Role        string `json:"role"`
+		Email       string `json:"email"`
+		DisplayName string `json:"display_name"`
 	}
 	out := make([]memberView, len(logical))
 	for i, mem := range logical {
-		out[i] = memberView{UserID: mem.UserID, HasKey: ver > 0 && !missing[mem.UserID], Role: string(mem.Role)}
+		info := displayInfo[mem.UserID]
+		out[i] = memberView{
+			UserID:      mem.UserID,
+			HasKey:      ver > 0 && !missing[mem.UserID],
+			Role:        string(mem.Role),
+			Email:       info.Email,
+			DisplayName: info.DisplayName,
+		}
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
