@@ -1,0 +1,97 @@
+/* Stessi valori OKLCH di web/src/app.css (chiaro e scuro) — non inventati qui, solo
+   riportati, così i due temi restano visivamente la stessa cosa se quei token cambiano.
+   keycloak.v2 alterna chiaro/scuro con la classe "pf-v5-theme-dark" su <html> (vedi
+   template.ftl di questo tema, già presente in keycloak.v2): ci agganciamo alla stessa
+   convenzione invece di introdurne una nuova. */
+:root {
+	--vaulty-bg: oklch(1 0 0);
+	--vaulty-fg: oklch(14.5% 0 none);
+	--vaulty-card: oklch(1 0 0);
+	--vaulty-card-fg: oklch(14.5% 0 none);
+	--vaulty-primary: oklch(55.3% 0.195 38.402);
+	--vaulty-primary-fg: oklch(1 0 0);
+	--vaulty-muted-fg: oklch(43.9% 0 none);
+	--vaulty-border: oklch(92.2% 0 none);
+}
+
+:root.pf-v5-theme-dark {
+	--vaulty-bg: oklch(14.5% 0 none);
+	--vaulty-fg: oklch(98.5% 0 none);
+	--vaulty-card: oklch(20.5% 0 none);
+	--vaulty-card-fg: oklch(98.5% 0 none);
+	--vaulty-primary: oklch(70.5% 0.213 47.604);
+	--vaulty-primary-fg: oklch(14.5% 0 none);
+	--vaulty-muted-fg: oklch(70.8% 0 none);
+	--vaulty-border: oklch(26.9% 0 none);
+}
+
+/* !important + selettore ".login-pf body" esplicito: keycloak.v2 mette la classe
+   "login-pf" su <html> e imposta lì uno sfondo a poligoni grigi via la proprietà
+   abbreviata "background" (non solo background-color) — una regola con specificità più
+   alta del semplice "body" di sotto, che altrimenti perderebbe anche impostando il
+   colore giusto (l'immagine di sfondo ereditata resterebbe comunque visibile sopra). */
+html,
+body,
+.login-pf body {
+	background: var(--vaulty-bg) !important;
+	color: var(--vaulty-fg);
+}
+
+/* Pannello della card di login: stesso linguaggio "lastra piatta bordata" del resto del
+   sito (vedi web/src/lib/components/ui/card/card.svelte) — niente ombra PatternFly di
+   default, un bordo netto di 1px. */
+.card-pf,
+.pf-v5-c-login__main-body {
+	background-color: var(--vaulty-card) !important;
+	color: var(--vaulty-card-fg) !important;
+	border: 1px solid var(--vaulty-border);
+	border-radius: 0.5rem;
+	box-shadow: none !important;
+}
+
+.pf-v5-c-login__main-header,
+#kc-content,
+#kc-content-wrapper {
+	color: var(--vaulty-card-fg);
+}
+
+a,
+a:link,
+a:visited {
+	color: var(--vaulty-primary);
+}
+
+.pf-v5-c-form-control {
+	background-color: var(--vaulty-bg);
+	color: var(--vaulty-fg);
+	border-color: var(--vaulty-border);
+}
+.pf-v5-c-form-control:focus {
+	border-color: var(--vaulty-primary);
+	box-shadow: 0 0 0 1px var(--vaulty-primary);
+}
+
+/* Bottone primario ("Accedi"/"Sign In"): stesso arancio del resto del sito, stesso
+   radius più netto (0.5rem, non il default PatternFly). */
+.pf-v5-c-button.pf-m-primary {
+	background-color: var(--vaulty-primary) !important;
+	color: var(--vaulty-primary-fg) !important;
+	border-radius: 0.5rem;
+	border: none;
+}
+.pf-v5-c-button.pf-m-primary:hover {
+	filter: brightness(0.92);
+}
+
+/* Il "brand" in alto (vedi template.ftl, #kc-header-wrapper): diventa la mascotte invece
+   del wordmark testuale di default. Il testo del realm resta nel markup (color:
+   transparent, non display:none) — uno screen reader lo legge comunque, solo
+   visivamente non si vede più, al suo posto c'è il logo. */
+#kc-header-wrapper {
+	background-image: url("../img/mascot.png");
+	background-repeat: no-repeat;
+	background-position: center;
+	background-size: contain;
+	min-height: 96px;
+	color: transparent !important;
+}

@@ -72,6 +72,12 @@ services:
       - "9999:8080"
     volumes:
       - ./keycloak/vaulty-realm.json:/opt/keycloak/data/import/vaulty-realm.json:ro
+      # Tema di login personalizzato (vedi deploy/keycloak/themes/vaulty): in
+      # start-dev Keycloak non mette in cache i temi, quindi si modifica il CSS e
+      # si ricarica la pagina, senza riavviare il container — il posto giusto
+      # per iterarci prima di portarlo in produzione (compose.prod.yml, dove
+      # invece serve un riavvio).
+      - ./keycloak/themes/vaulty:/opt/keycloak/themes/vaulty:ro
     healthcheck:
       # Keycloak (dalla v26) espone gli endpoint di health SOLO sull'interfaccia
       # di management, porta 9000 — MAI sulla 8080 principale (verificato

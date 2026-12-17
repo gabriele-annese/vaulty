@@ -89,6 +89,15 @@ configurato ma con segreti di sviluppo pubblici). Alla prima esecuzione:
    ```
 5. Crea il gruppo `/azienda` e aggiungici gli utenti che devono avere
    accesso al vault aziendale (vedi `docs/AMMINISTRAZIONE.md`).
+6. **Tema di login personalizzato** (`deploy/keycloak/themes/vaulty`, già
+   montato in `compose.prod.yml`): a differenza del realm di sviluppo (che lo
+   seleziona da solo via `loginTheme` nel JSON importato), il realm di
+   produzione è creato a mano — vai su Realm Settings → Themes → Login theme
+   → `vaulty` → Save. Se in futuro modifichi i file del tema, Keycloak in
+   produzione li mette in cache: serve ricreare il container
+   (`docker compose -f deploy/compose.prod.yml --env-file deploy/.env up -d
+   keycloak`) perché il cambiamento sia visibile — per iterarci rapidamente
+   conviene farlo prima contro `compose.dev.yml` (`start-dev`, nessuna cache).
 
 Se l'organizzazione ha già un IdP OIDC (un altro Keycloak, Okta, Entra ID,
 ...): punta `VAULTY_KEYCLOAK_ISSUER_URL`/`CLIENT_ID`/`CLIENT_SECRET` lì

@@ -131,6 +131,13 @@ services:
       KC_HOSTNAME: "https://${VAULTY_DOMAIN:?}/idp/"
       KC_HTTP_ENABLED: "true"
       KC_HEALTH_ENABLED: "true"
+    volumes:
+      # Tema di login personalizzato (vedi deploy/keycloak/themes/vaulty). A
+      # differenza di compose.dev.yml (start-dev, temi mai messi in cache), qui
+      # Keycloak gira in modalità produzione: un cambiamento ai file di questo
+      # tema richiede di ricreare questo container ("docker compose ... up -d
+      # keycloak") per essere visto, non si aggiorna da solo.
+      - ./keycloak/themes/vaulty:/opt/keycloak/themes/vaulty:ro
     depends_on:
       postgres:
         condition: service_healthy

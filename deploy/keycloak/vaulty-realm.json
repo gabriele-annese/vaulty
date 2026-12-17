@@ -1,6 +1,7 @@
 {
   "realm": "vaulty",
   "enabled": true,
+  "loginTheme": "vaulty",
   "sslRequired": "external",
   "registrationAllowed": false,
   "loginWithEmailAllowed": true,
