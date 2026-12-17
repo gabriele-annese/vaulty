@@ -37,9 +37,11 @@ default silenzioso per un dominio o un segreto reale).
 |---|---|
 | `VAULTY_DOMAIN` | Il dominio pubblico di questa istanza (es. `vaulty.example.com`, **senza** `https://`). |
 | `VAULTY_IMAGE` / `VAULTY_IMAGE_TAG` | Immagine da `release.yml` (`ghcr.io/<owner>/vaulty:<tag>`, es. `v1.2.0`). |
-| `VAULTY_POSTGRES_PASSWORD` | Generare con `openssl rand -base64 32`. |
-| `VAULTY_KEYCLOAK_ADMIN_PASSWORD` | Password dell'account admin di Keycloak (gestione utenti/gruppi, vedi `AMMINISTRAZIONE.md`). |
-| `VAULTY_KEYCLOAK_CLIENT_SECRET` | Secret del client OIDC `vaulty-bff` — va generato/letto dalla console Keycloak **dopo** il primo avvio (vedi passo 3), oppure impostato a un valore scelto a mano prima e replicato nel realm. |
+| `VAULTY_POSTGRES_PASSWORD` | Generare con `openssl rand -hex 32` — **non** `-base64` (vedi nota sotto). |
+| `VAULTY_KEYCLOAK_ADMIN_PASSWORD` | Password dell'account admin di Keycloak (gestione utenti/gruppi, vedi `AMMINISTRAZIONE.md`). Generare con `openssl rand -hex 32`. |
+| `VAULTY_KEYCLOAK_CLIENT_SECRET` | Secret del client OIDC `vaulty-bff` — va generato/letto dalla console Keycloak **dopo** il primo avvio (vedi passo 3), oppure impostato a un valore scelto a mano prima e replicato nel realm. Generare con `openssl rand -hex 32`. |
+
+**Perché `-hex` e non `-base64`** (bug reale riscontrato in produzione): `compose.prod.yml` incolla `VAULTY_POSTGRES_PASSWORD` così com'è dentro una stringa `postgres://vaulty:${VAULTY_POSTGRES_PASSWORD}@postgres:5432/...` — nessuna codifica URL. L'alfabeto di `openssl rand -base64` include `/`, `+` e `=`: una password che contiene una `/` spezza il parsing dell'URL di connessione (fallisce con un criptico `invalid port`, perché il parser interpreta quella `/` come inizio del path invece che come parte della password). `openssl rand -hex 32` produce solo cifre esadecimali minuscole, mai caratteri speciali di URL — sempre sicura in questo contesto.
 
 **Mai riusare i segreti di `deploy/keycloak/vaulty-realm.json`** (quelli sono
 solo per `compose.dev.yml`, pubblici in questo repository).
