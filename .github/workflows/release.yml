@@ -41,9 +41,17 @@ jobs:
         id: meta
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          # pattern=v{{version}}, non {{version}}: per default docker/metadata-action toglie
+          # la "v" iniziale dal tag git (es. "v0.1.0" -> immagine taggata "0.1.0"), ma il job
+          # "deploy" sotto passa VAULTY_IMAGE_TAG=${{ github.ref_name }} così com'è (con la
+          # "v", è il nome letterale del tag git) a deploy.sh — un disallineamento che fa
+          # fallire "docker compose pull" con "tag non trovato" (bug reale, trovato in
+          # produzione: i tag pubblicati su ghcr.io risultavano "0.1.0"/"0.1", mai "v0.1.0").
+          # Tutta la documentazione (docs/DEPLOY.md) e deploy/.env usano "v"-prefisso come
+          # convenzione, quindi si allinea qui il tag pubblicato, non il resto.
           tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern=v{{version}}
+            type=semver,pattern=v{{major}}.{{minor}}
 
       - name: Build + push (multi-arch)
         id: push
