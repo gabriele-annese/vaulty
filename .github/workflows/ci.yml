@@ -11,7 +11,16 @@ permissions:
 jobs:
   backend:
     name: Backend (Go)
-    runs-on: ubuntu-latest
+    # Pinnato a una versione specifica, non "ubuntu-latest": GitHub ha
+    # aggiornato il runner "latest" a una versione (26.04) non ancora
+    # supportata da Playwright 1.56.1 ("npx playwright install --with-deps
+    # chromium" falliva con "Playwright does not support chromium on
+    # ubuntu26.04-x64") — un bug di riproducibilità scoperto in produzione,
+    # non introdotto da una modifica a questo repository. Stesso principio
+    # già applicato altrove (Postgres/Redis/Keycloak con tag di versione
+    # fissi nei compose file): "latest" per un runner CI non è mai
+    # davvero stabile nel tempo.
+    runs-on: ubuntu-24.04
     services:
       postgres:
         image: postgres:17-alpine
@@ -58,7 +67,16 @@ jobs:
 
   frontend:
     name: Frontend (SvelteKit)
-    runs-on: ubuntu-latest
+    # Pinnato a una versione specifica, non "ubuntu-latest": GitHub ha
+    # aggiornato il runner "latest" a una versione (26.04) non ancora
+    # supportata da Playwright 1.56.1 ("npx playwright install --with-deps
+    # chromium" falliva con "Playwright does not support chromium on
+    # ubuntu26.04-x64") — un bug di riproducibilità scoperto in produzione,
+    # non introdotto da una modifica a questo repository. Stesso principio
+    # già applicato altrove (Postgres/Redis/Keycloak con tag di versione
+    # fissi nei compose file): "latest" per un runner CI non è mai
+    # davvero stabile nel tempo.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
@@ -96,7 +114,16 @@ jobs:
 
   docker:
     name: Build immagine + scansione Trivy
-    runs-on: ubuntu-latest
+    # Pinnato a una versione specifica, non "ubuntu-latest": GitHub ha
+    # aggiornato il runner "latest" a una versione (26.04) non ancora
+    # supportata da Playwright 1.56.1 ("npx playwright install --with-deps
+    # chromium" falliva con "Playwright does not support chromium on
+    # ubuntu26.04-x64") — un bug di riproducibilità scoperto in produzione,
+    # non introdotto da una modifica a questo repository. Stesso principio
+    # già applicato altrove (Postgres/Redis/Keycloak con tag di versione
+    # fissi nei compose file): "latest" per un runner CI non è mai
+    # davvero stabile nel tempo.
+    runs-on: ubuntu-24.04
     needs: [backend, frontend]
     permissions:
       contents: read
