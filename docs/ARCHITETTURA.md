@@ -53,9 +53,13 @@ promessa a parole: è una conseguenza strutturale di dove vivono le chiavi.
   privata cifrata con una passphrase che solo l'utente conosce — **mai
   trasmessa né derivabile dal server**). La chiave simmetrica di un vault
   (personale o aziendale) è generata nel browser, mai dal server, e
-  wrappata per ciascun membro con la sua chiave pubblica. Ogni elemento è
-  cifrato (AES-256-GCM, AAD legata a vault/elemento/versione — `vi1.…`) con
-  quella chiave simmetrica, sempre lato client (`web/src/lib/crypto/`).
+  wrappata per ciascun membro con la sua chiave pubblica — per questo un
+  vault aziendale resta leggibile da membri con passphrase tutte diverse
+  tra loro (vedi `docs/VAULT_FORMAT.md` §"Perché passphrase diverse non
+  impediscono un vault condiviso" per il meccanismo per esteso). Ogni
+  elemento è cifrato (AES-256-GCM, AAD legata a vault/elemento/versione —
+  `vi1.…`) con quella chiave simmetrica, sempre lato client
+  (`web/src/lib/crypto/`).
 
 Conseguenza pratica, non solo teorica: **una passphrase persa è
 irrecuperabile per progettazione** — non esiste un percorso di reset lato

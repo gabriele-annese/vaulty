@@ -12,6 +12,32 @@ mai vedere chiavi private né contenuti del vault in chiaro, e non esiste nel pr
 CLI Go alternativo per il vault (vedi `.plan/DECISIONS.md` D9). Se in futuro nascerà un
 CLI Go per il vault, questo documento resta la fonte di verità per scriverlo.
 
+## Perché passphrase diverse non impediscono un vault condiviso
+
+Domanda legittima prima di entrare nei dettagli: se due membri del vault aziendale hanno
+passphrase completamente diverse (e devono poterle avere: non esiste né deve esistere una
+passphrase "di gruppo"), come fanno a leggere lo stesso contenuto cifrato con la stessa
+chiave?
+
+La risposta è che la passphrase non cifra mai, né direttamente né indirettamente, il
+contenuto del vault. Sono due chiavi distinte, con ruoli completamente separati:
+
+1. **La chiave privata X25519 di ciascun utente** (`pk1.…`, sezione sotto): è personale,
+   cifrata con una chiave derivata dalla SUA passphrase. Serve solo a decifrare, in
+   locale nel suo browser, i blob `vk1.…` indirizzati a lui — non serve a nient'altro.
+2. **La chiave simmetrica del vault** (AES-256): ce n'è **una sola** per tutto il vault
+   (personale o aziendale), generata una volta a caso da chi lo crea — non deriva da
+   nessuna passphrase, di nessuno. È questa chiave, identica per ogni membro, che cifra
+   davvero gli elementi (`vi1.…`).
+
+Il collegamento fra le due è il "wrapping" descritto nella sezione successiva: la stessa
+chiave di vault viene cifrata una volta per ciascun membro, usando la sua chiave
+pubblica — un blob `vk1.…` diverso per ognuno, che solo quel membro può aprire con la
+propria chiave privata. Il risultato della decifratura, per tutti, è però sempre
+identico: la stessa chiave di vault in chiaro. Le passphrase restano un fatto
+strettamente personale e possono differire liberamente tra i membri: cambiano solo *come*
+ciascuno sblocca la propria chiave privata, mai *quale* chiave cifra il vault.
+
 ## Principi
 
 - La cifratura avviene **solo sul client**, esattamente come per i link temporanei.
