@@ -64,7 +64,9 @@
 			aria-pressed={active}
 			{disabled}
 			class={cn(
-				'inline-flex flex-1 items-center justify-center gap-1.5 rounded-[calc(var(--radius)-4px)] px-3 py-1.5 text-sm font-medium transition-colors',
+				// py-2.5 sotto `sm:` (stesso spartiacque di button.svelte/input.svelte): un
+				// segmento comodo da toccare col dito su schermo stretto.
+				'inline-flex flex-1 items-center justify-center gap-1.5 rounded-[calc(var(--radius)-4px)] px-3 py-2.5 text-sm font-medium transition-colors sm:py-1.5',
 				'disabled:pointer-events-none disabled:opacity-50',
 				active
 					? 'bg-background text-foreground shadow-xs'

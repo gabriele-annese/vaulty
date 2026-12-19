@@ -281,13 +281,13 @@
 								bind:value={password}
 								disabled={busy}
 								autocomplete="new-password"
-								class="pr-9 font-mono"
+								class="pr-10 font-mono"
 							/>
 							<button
 								type="button"
 								aria-label={showPassword ? 'Nascondi la password' : 'Mostra la password'}
 								disabled={busy}
-								class="text-muted-foreground hover:text-foreground absolute right-2.5 top-1/2 -translate-y-1/2 disabled:opacity-50"
+								class="text-muted-foreground hover:text-foreground absolute right-1 top-1/2 flex size-9 -translate-y-1/2 items-center justify-center disabled:opacity-50 sm:size-7"
 								onclick={() => (showPassword = !showPassword)}
 							>
 								{#if showPassword}
@@ -349,7 +349,7 @@
 						value={folderId ?? ''}
 						onchange={onFolderChange}
 						disabled={busy}
-						class="border-input focus-visible:ring-ring/50 h-9 w-full appearance-none rounded-md border bg-background px-3 pr-8 text-sm outline-none focus-visible:ring-3 disabled:opacity-50"
+						class="border-input focus-visible:ring-ring/50 h-11 sm:h-9 w-full appearance-none rounded-md border bg-background px-3 pr-8 text-sm outline-none focus-visible:ring-3 disabled:opacity-50"
 					>
 						{#each folderOptions as option (option.id ?? 'root')}
 							<option value={option.id ?? ''}>{option.label}</option>
@@ -365,7 +365,12 @@
 					{#each tags as tag (tag)}
 						<Badge variant="secondary">
 							{tag}
-							<button type="button" aria-label={`Rimuovi tag ${tag}`} onclick={() => removeTag(tag)}>
+							<button
+								type="button"
+								aria-label={`Rimuovi tag ${tag}`}
+								class="-m-1 p-1"
+								onclick={() => removeTag(tag)}
+							>
 								<XIcon class="size-3" />
 							</button>
 						</Badge>

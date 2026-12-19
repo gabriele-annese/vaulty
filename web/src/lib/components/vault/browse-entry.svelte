@@ -3,6 +3,12 @@
 	// (cartella o elemento): lista e griglia sono due resi dello stesso array filtrato da
 	// #lib/vault/browse.ts, non due flussi dati separati — qui si decide solo "come appare",
 	// mai "cosa c'è".
+	//
+	// Pulsanti matita/cestino: l'opacità-0-finché-non-hover si applica SOLO da `sm:` in su
+	// (desktop/mouse). Sotto `sm:` restano sempre visibili — un `:hover` che su touch non
+	// scatta mai renderebbe quei pulsanti irraggiungibili su telefono, non solo esteticamente
+	// nascosti (bug reale: verificato che su schermo stretto, in vista griglia, non c'era
+	// alcun modo di modificare o eliminare un elemento).
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Badge } from '#lib/components/ui/badge/index.ts';
 	import FolderIcon from '@lucide/svelte/icons/folder';
@@ -70,7 +76,7 @@
 				<span class="text-muted-foreground">({entry.itemCount})</span>
 			</button>
 			{#if canEdit || canDelete}
-				<div class="flex shrink-0 gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+				<div class="flex shrink-0 gap-1 sm:opacity-0 sm:transition-opacity sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
 					{#if canEdit}
 						<Button variant="ghost" size="icon-sm" onclick={() => onRenameFolder(entry.node)}>
 							<PencilIcon />
@@ -126,17 +132,17 @@
 	</li>
 {:else if entry.kind === 'folder'}
 	<div class="group relative flex flex-col items-center gap-2 rounded-md border p-4 text-center">
-		<button
-			type="button"
-			class="flex flex-col items-center gap-2"
-			onclick={() => onNavigateFolder(entry.node.id)}
-		>
-			<FolderIcon class="text-muted-foreground size-10" />
-			<span class="w-full truncate text-sm">{entry.node.name}</span>
-			<span class="text-muted-foreground text-xs">{entry.itemCount} elementi</span>
-		</button>
+		<!--
+			Riga azioni PRIMA del pulsante principale, non più sovrapposta ad esso: su schermo
+			stretto (card di griglia strette, 2 colonne) un overlay sempre visibile a 36px
+			finiva per coprire l'icona centrale della card — bug reale, verificato con uno
+			screenshot a 360px. w-full/justify-end la mette in cima come riga propria (spinge
+			giù il resto col gap del flex-col); da `sm:` in su torna un overlay in angolo,
+			visibile solo in hover, esattamente come prima (le card desktop, a 3 colonne, hanno
+			margine a sufficienza).
+		-->
 		{#if canEdit || canDelete}
-			<div class="absolute right-1.5 top-1.5 flex gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+			<div class="flex w-full justify-end gap-1 sm:absolute sm:right-1.5 sm:top-1.5 sm:w-auto sm:opacity-0 sm:transition-opacity sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
 				{#if canEdit}
 					<Button variant="ghost" size="icon-xs" onclick={() => onRenameFolder(entry.node)}>
 						<PencilIcon />
@@ -151,10 +157,35 @@
 				{/if}
 			</div>
 		{/if}
+		<button
+			type="button"
+			class="flex flex-col items-center gap-2"
+			onclick={() => onNavigateFolder(entry.node.id)}
+		>
+			<FolderIcon class="text-muted-foreground size-10" />
+			<span class="w-full truncate text-sm">{entry.node.name}</span>
+			<span class="text-muted-foreground text-xs">{entry.itemCount} elementi</span>
+		</button>
 	</div>
 {:else}
 	{@const Icon = iconFor(entry.entry.type)}
 	<div class="group relative flex flex-col items-center gap-2 rounded-md border p-4 text-center">
+		{#if canEdit || canDelete}
+			<div class="flex w-full justify-end gap-1 sm:absolute sm:right-1.5 sm:top-1.5 sm:w-auto sm:opacity-0 sm:transition-opacity sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
+				{#if canEdit}
+					<Button variant="ghost" size="icon-xs" disabled={entry.entry.broken} onclick={() => onEditItem(entry.entry)}>
+						<PencilIcon />
+						<span class="sr-only">Modifica</span>
+					</Button>
+				{/if}
+				{#if canDelete}
+					<Button variant="ghost" size="icon-xs" onclick={() => onDeleteItem(entry.entry)}>
+						<TrashIcon />
+						<span class="sr-only">Elimina</span>
+					</Button>
+				{/if}
+			</div>
+		{/if}
 		<button
 			type="button"
 			class="flex flex-col items-center gap-2 disabled:cursor-default"
@@ -171,21 +202,5 @@
 				</span>
 			{/if}
 		</button>
-		{#if canEdit || canDelete}
-			<div class="absolute right-1.5 top-1.5 flex gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
-				{#if canEdit}
-					<Button variant="ghost" size="icon-xs" disabled={entry.entry.broken} onclick={() => onEditItem(entry.entry)}>
-						<PencilIcon />
-						<span class="sr-only">Modifica</span>
-					</Button>
-				{/if}
-				{#if canDelete}
-					<Button variant="ghost" size="icon-xs" onclick={() => onDeleteItem(entry.entry)}>
-						<TrashIcon />
-						<span class="sr-only">Elimina</span>
-					</Button>
-				{/if}
-			</div>
-		{/if}
 	</div>
 {/if}

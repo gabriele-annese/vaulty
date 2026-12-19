@@ -68,12 +68,12 @@
 <div class="flex flex-col gap-3">
 	<div class="relative">
 		<SearchIcon class="text-muted-foreground pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2" />
-		<Input bind:value={search} placeholder="Cerca per titolo, tag o cartella…" class="pl-8 pr-8" />
+		<Input bind:value={search} placeholder="Cerca per titolo, tag o cartella…" class="pl-8 pr-10" />
 		{#if search !== ''}
 			<button
 				type="button"
 				aria-label="Pulisci la ricerca"
-				class="text-muted-foreground hover:text-foreground absolute right-2.5 top-1/2 -translate-y-1/2"
+				class="text-muted-foreground hover:text-foreground absolute right-1 top-1/2 flex size-9 -translate-y-1/2 items-center justify-center sm:size-7"
 				onclick={() => (search = '')}
 			>
 				<XIcon class="size-4" />
@@ -112,7 +112,14 @@
 			</nav>
 		{/if}
 
-		<div class="flex shrink-0 items-center gap-2">
+		<!--
+			flex-wrap (non più shrink-0): a schermi stretti "Nuova cartella" + il controllo
+			vista insieme sono più larghi della riga disponibile — bug reale verificato in un
+			browser vero, causava scroll ORIZZONTALE DELL'INTERA PAGINA (non solo di questo
+			gruppo), perché shrink-0 impediva anche solo di andare a capo. flex-wrap lascia che
+			i due finiscano su righe separate quando non c'è posto per entrambi sulla stessa.
+		-->
+		<div class="flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto">
 			{#if canCreateFolder}
 				<Button
 					type="button"

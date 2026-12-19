@@ -7,12 +7,38 @@
 	import { ModeWatcher } from 'mode-watcher';
 	import { Toaster } from '#lib/components/ui/sonner/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
+	import * as Dialog from '#lib/components/ui/dialog/index.ts';
 	import Mascot from '#lib/components/mascot.svelte';
+	import { cn } from '#lib/utils.ts';
 	import { session } from '#lib/state/session.svelte.ts';
 	import { vaultKeys } from '#lib/state/vault-keys.svelte.ts';
 	import { vaultIdlePrefs } from '#lib/state/vault-idle-prefs.svelte.ts';
+	import MenuIcon from '@lucide/svelte/icons/menu';
 
 	let { children }: LayoutProps = $props();
+
+	// Sotto `sm:` la riga di navigazione diventa questo pannello (aperto dall'icona hamburger
+	// nell'header), invece della riga orizzontale: a 360px di larghezza "Condividi · Vault ·
+	// Vault aziendale · Impostazioni · Esci" non ci sta per intero, e la versione precedente
+	// (scroll orizzontale sulla sola riga dei link) nascondeva l'ultima voce ("Impostazioni")
+	// SENZA alcun indizio visivo che ce ne fossero altre fuori schermo — bug reale, verificato
+	// in un browser vero a 360px. Un pannello con righe impilate, ciascuna un intero target di
+	// tocco, non ha questo problema qualunque sia il numero di voci.
+	let mobileMenuOpen = $state(false);
+
+	/** Le voci della navigazione autenticata, uniche per entrambe le rese (riga orizzontale
+	 *  desktop e pannello mobile): un solo posto che decide "quali voci esistono", mai due
+	 *  elenchi che potrebbero andare fuori sincrono tra loro. */
+	const navLinks = $derived(
+		[
+			{ href: '/condividi', label: 'Condividi' },
+			{ href: '/vault', label: 'Vault' },
+			...(session.user?.is_company_member
+				? [{ href: '/vault/aziendale', label: 'Vault aziendale' }]
+				: []),
+			{ href: '/impostazioni', label: 'Impostazioni' }
+		] satisfies { href: string; label: string }[]
+	);
 
 	// "/vault" è un caso speciale: non deve apparire attivo quando si è dentro
 	// "/vault/aziendale" (sono due voci di menu distinte che condividono il prefisso
@@ -37,6 +63,19 @@
 		return active
 			? `${base} text-foreground after:scale-x-100`
 			: `${base} text-muted-foreground hover:text-foreground after:scale-x-0`;
+	}
+
+	// Riga del pannello mobile: niente trattino (quel device ha senso per una riga di testo
+	// affiancato, non per righe impilate a piena larghezza) — qui l'attivo si segna con uno
+	// sfondo pieno, più leggibile su una riga alta quanto un target di tocco.
+	function mobileNavLinkClass(href: string): string {
+		const active = isActive(href);
+		return cn(
+			'flex h-11 items-center rounded-md px-3 text-sm',
+			active
+				? 'bg-muted text-foreground font-medium'
+				: 'text-muted-foreground hover:bg-muted hover:text-foreground'
+		);
 	}
 
 	// Il layout radice è il punto di ingresso di OGNI pagina (anche /login, pubblica): la
@@ -121,31 +160,54 @@
 				Vaulty
 			</a>
 			<!--
-				min-w-0 sul contenitore flex + overflow-x-auto sul solo gruppo di link (non su
-				"Esci", tenuto sempre visibile fuori dallo scroll): a schermi stretti la riga non
-				va più a capo link-per-link, scorre orizzontalmente — stesso pattern già usato
-				per le briciole di pane in vault-toolbar.svelte, nessun menu hamburger nuovo.
+				Da `sm:` in su le voci stanno comodamente affiancate (verificato: anche con
+				"Vault aziendale" visibile, il logo e il pulsante "Esci" non le spingono mai
+				fuori dai 640px — nessuno scroll necessario). Sotto `sm:` questa riga sparisce
+				del tutto: la navigazione vive invece nel pannello aperto dall'icona qui accanto.
 			-->
-			<div class="flex min-w-0 flex-1 items-center justify-end gap-3">
-				<div
-					class="flex min-w-0 items-center gap-4 overflow-x-auto text-sm [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-				>
-					<a href="/condividi" class={navLinkClass('/condividi')}>Condividi</a>
-					<a href="/vault" class={navLinkClass('/vault')}>Vault</a>
-					{#if session.user?.is_company_member}
-						<!-- Nascosto del tutto (non solo disabilitato) per chi non è membro
-						     dell'azienda: requisito esplicito del brief, un utente non aziendale
-						     non deve nemmeno vedere che questa sezione esiste. -->
-						<a href="/vault/aziendale" class={navLinkClass('/vault/aziendale')}>Vault aziendale</a>
-					{/if}
-					<a href="/impostazioni" class={navLinkClass('/impostazioni')}>Impostazioni</a>
-				</div>
-				<Button variant="outline" size="sm" class="shrink-0" onclick={() => session.logout()}>
+			<div class="hidden items-center gap-4 text-sm sm:flex">
+				{#each navLinks as link (link.href)}
+					<a href={link.href} class={navLinkClass(link.href)}>{link.label}</a>
+				{/each}
+			</div>
+			<div class="flex shrink-0 items-center gap-2">
+				<Button variant="outline" size="sm" class="hidden sm:inline-flex" onclick={() => session.logout()}>
 					Esci
+				</Button>
+				<Button
+					variant="ghost"
+					size="icon"
+					class="sm:hidden"
+					aria-label="Apri il menu"
+					onclick={() => (mobileMenuOpen = true)}
+				>
+					<MenuIcon />
 				</Button>
 			</div>
 		</nav>
 	</header>
+
+	<Dialog.Root bind:open={mobileMenuOpen}>
+		<Dialog.Content>
+			<Dialog.Header>
+				<Dialog.Title>Menu</Dialog.Title>
+			</Dialog.Header>
+			<nav aria-label="Menu di navigazione" class="flex flex-col gap-1">
+				{#each navLinks as link (link.href)}
+					<a
+						href={link.href}
+						class={mobileNavLinkClass(link.href)}
+						onclick={() => (mobileMenuOpen = false)}
+					>
+						{link.label}
+					</a>
+				{/each}
+			</nav>
+			<Dialog.Footer>
+				<Button variant="outline" onclick={() => session.logout()}>Esci</Button>
+			</Dialog.Footer>
+		</Dialog.Content>
+	</Dialog.Root>
 {:else if session.status === 'anonymous'}
 	<header class="border-b">
 		<nav class="mx-auto max-w-4xl px-4 py-3">
