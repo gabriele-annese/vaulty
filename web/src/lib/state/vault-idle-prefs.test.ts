@@ -28,6 +28,56 @@ describe('VaultIdlePrefs — prima di loadForUser', () => {
 		expect(vaultIdlePrefs.minutes).toBe(30);
 		expect(DEFAULT_IDLE_TIMEOUT_MINUTES).toBe(30);
 	});
+
+	// Regressione: senza questo flag `minutes` vale 30 sia perché è il default sia perché il
+	// valore vero non è ancora stato letto, e chi mostra il numero non può distinguere i due
+	// casi. La pagina Impostazioni fotografava quel 30 e, al salvataggio successivo, lo
+	// riscriveva sopra la scelta dell'utente.
+	it('dichiara di non aver ancora caricato nulla', async () => {
+		vi.stubGlobal(
+			'localStorage',
+			fakeLocalStorage({ 'vaulty:vault-idle:timeout-minutes:user-1': '5' })
+		);
+		const { vaultIdlePrefs } = await import('./vault-idle-prefs.svelte');
+		expect(vaultIdlePrefs.loaded).toBe(false);
+		expect(vaultIdlePrefs.minutes).toBe(30);
+
+		vaultIdlePrefs.loadForUser('user-1');
+		expect(vaultIdlePrefs.loaded).toBe(true);
+		expect(vaultIdlePrefs.minutes).toBe(5);
+	});
+
+	it('torna a "non caricato" al logout, senza persistere il default', async () => {
+		vi.stubGlobal(
+			'localStorage',
+			fakeLocalStorage({ 'vaulty:vault-idle:timeout-minutes:user-1': '5' })
+		);
+		const { vaultIdlePrefs } = await import('./vault-idle-prefs.svelte');
+		vaultIdlePrefs.loadForUser('user-1');
+		vaultIdlePrefs.loadForUser(null);
+
+		expect(vaultIdlePrefs.loaded).toBe(false);
+		expect(vaultIdlePrefs.minutes).toBe(30);
+		// La preferenza dell'utente 1 resta intatta sul disco: il logout non la cancella.
+		expect(localStorage.getItem('vaulty:vault-idle:timeout-minutes:user-1')).toBe('5');
+	});
+
+	// Il percorso esatto del bug segnalato: ricaricamento della pagina, il valore vero arriva
+	// dopo, l'utente salva senza toccare il campo. Il valore persistito non deve cambiare.
+	it('un salvataggio che non tocca il campo non riscrive il default sopra la scelta dell\'utente', async () => {
+		vi.stubGlobal(
+			'localStorage',
+			fakeLocalStorage({ 'vaulty:vault-idle:timeout-minutes:user-1': '5' })
+		);
+		const { vaultIdlePrefs } = await import('./vault-idle-prefs.svelte');
+		vaultIdlePrefs.loadForUser('user-1');
+
+		// Quello che la pagina Impostazioni rimanda indietro ora è il valore dello store, non
+		// più una fotografia presa prima di loadForUser().
+		vaultIdlePrefs.setMinutes(Number(String(vaultIdlePrefs.minutes)));
+
+		expect(localStorage.getItem('vaulty:vault-idle:timeout-minutes:user-1')).toBe('5');
+	});
 });
 
 describe('VaultIdlePrefs — loadForUser', () => {

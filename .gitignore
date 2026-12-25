@@ -14,3 +14,6 @@ web/.svelte-kit/
 internal/webui/dist/*
 !internal/webui/dist/200.html
 
+
+# Record e screenshot di Hallmark (redesign): artefatti locali di lavoro.
+.hallmark/

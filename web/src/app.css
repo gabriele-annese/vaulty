@@ -1,123 +1,191 @@
+/* Hallmark · shape: app screen · genre: modern-minimal · theme: Vantage (by request) · redesign: full
+ * nav: top bar, wordmark and four destinations, the vault's lock state at the end · signature: the item ledger
+ * states: loading, empty, error, full · vantage: object/steel
+ * axes: dark/grotesk-sans/chromatic-lime · posture: restrained · contrast: pass · v2.0.0 */
+/* Hallmark · pre-emit critique: P3 H3 E2 S3 R3 V3 · weakest: E, the material is the user's own
+ * secrets and they can never be shown, so the hero scans the mascot instead of the product */
+/* Hallmark · dropped onclick={() => setMode(opzione.value)} · il selettore di tema non esiste più: Vaulty ha un solo tema, scelta confermata con l'utente prima del redesign */
+/* Hallmark · waived "a revolution in seventy seconds" · la nuvola oscilla di ±26° invece di girare: la mascotte è riconoscibile da un lato solo, e un giro intero la terrebbe di spalle per metà del tempo proprio sulla pagina che la presenta a chi non la conosce */
+
 @import "tailwindcss";
+@import "./fonts.css";
+@import "./tokens.css";
+@import "./base.css" layer(base);
 
-/* Il tema scuro è attivato dalla classe .dark su un antenato (tipicamente
-   <html>), non dalla sola media query prefers-color-scheme: è mode-watcher
-   (vedi web/src/lib/state) che applica quella classe, partendo dal sistema
-   per default e lasciando un interruttore manuale persistito. */
-@custom-variant dark (&:is(.dark *));
-
-/* Palette: valori OKLCH presi direttamente dalla scala di default di
-   Tailwind v4 (node_modules/tailwindcss/theme.css), non inventati — così
-   restano verificabili e coerenti con qualunque altro utility Tailwind che
-   li referenzi. Accento arancio (--primary) usato con parsimonia (azioni
-   principali, focus, vedi --ring); errori (--destructive) in rosso, un
-   colore distinto dall'accento come richiesto dal brief. */
+/* Vaulty è solo scuro (fondo blu-nero del tema Vantage): non esiste più né la classe `.dark`
+   né `@custom-variant dark`, e mode-watcher è stato rimosso. Un solo set di token, quindi
+   nessuna seconda palette da tenere in accessibilità — e nessun flash del tema sbagliato al
+   primo paint, che la CSP `script-src 'self'` senza nonce (D19) rendeva inevitabile. Le
+   utility `dark:` superstiti nei componenti shadcn non corrispondono più a nulla e sono
+   inerti: vanno tolte quando si tocca il componente, non prima. */
 :root {
-	/* 0.5rem, non il default shadcn 0.625rem: angoli leggermente più netti, da "lastra
-	   lavorata" — una lastra d'acciaio invece di una card SaaS arrotondata. Un solo token,
-	   si propaga a --radius-sm/md/lg/xl (sotto, @theme inline) e quindi a ogni componente. */
-	--radius: 0.5rem;
+  color-scheme: dark;
 
-	--background: oklch(1 0 0);
-	--foreground: oklch(14.5% 0 none);
-	--card: oklch(1 0 0);
-	--card-foreground: oklch(14.5% 0 none);
-	--popover: oklch(1 0 0);
-	--popover-foreground: oklch(14.5% 0 none);
+  /* Ponte verso shadcn-svelte: i suoi componenti leggono questi nomi, che qui non hanno più
+	   un valore proprio ma puntano ai token di Vantage. Un solo posto da cambiare per
+	   ritematizzare tutte e undici le primitive già installate.
+	   Attenzione ai due significati che non coincidono: per shadcn `accent` è la superficie di
+	   hover e `muted` uno sfondo quieto, mentre per Hallmark sono il segnale lime e
+	   l'inchiostro smorzato (rinominati --color-signal e --color-ink-3 in tokens.css). */
+  --radius: var(--radius-card);
 
-	/* orange-700: più scuro di orange-600 di default, per restare in AA
-	   anche quando lo stesso token è usato come testo diretto (link,
-	   variante "link" dei bottoni), non solo come sfondo di un bottone. */
-	--primary: oklch(55.3% 0.195 38.402);
-	--primary-foreground: oklch(1 0 0);
+  --background: var(--color-paper);
+  --foreground: var(--color-ink);
+  --card: var(--color-paper-2);
+  --card-foreground: var(--color-ink);
+  --popover: var(--color-paper-2);
+  --popover-foreground: var(--color-ink);
 
-	--secondary: oklch(97% 0 none);
-	--secondary-foreground: oklch(14.5% 0 none);
-	--muted: oklch(97% 0 none);
-	--muted-foreground: oklch(43.9% 0 none);
+  /* La primaria è il segnale lime, con inchiostro scuro sopra: lime chiaro con testo bianco
+	   non passerebbe mai AA. Vale la regola del tema — il lime marca ciò che è trovato, vivo o
+	   primario, mai un titolo e mai un riempimento più grande di una pillola. */
+  --primary: var(--color-signal);
+  --primary-foreground: var(--color-signal-ink);
 
-	--destructive: oklch(57.7% 0.245 27.325);
-	--destructive-foreground: oklch(1 0 0);
+  --secondary: var(--color-paper-3);
+  --secondary-foreground: var(--color-ink-2);
+  --muted: var(--color-paper-2);
+  --muted-foreground: var(--color-ink-3);
+  --accent: var(--color-paper-3);
+  --accent-foreground: var(--color-ink);
 
-	--border: oklch(92.2% 0 none);
-	--input: oklch(92.2% 0 none);
-	--ring: oklch(55.3% 0.195 38.402);
+  --destructive: var(--color-error);
+  --destructive-foreground: var(--color-paper);
+
+  --border: var(--color-rule);
+  --input: var(--color-rule-2);
+  --ring: var(--color-focus);
 }
 
-.dark {
-	--background: oklch(14.5% 0 none);
-	--foreground: oklch(98.5% 0 none);
-	--card: oklch(20.5% 0 none);
-	--card-foreground: oklch(98.5% 0 none);
-	--popover: oklch(20.5% 0 none);
-	--popover-foreground: oklch(98.5% 0 none);
-
-	/* orange-500: più chiaro, per restare visibile su sfondo scuro; il
-	   testo sopra (--primary-foreground) torna scuro, non bianco, perché
-	   un arancio chiaro con testo bianco sopra non passerebbe AA. */
-	--primary: oklch(70.5% 0.213 47.604);
-	--primary-foreground: oklch(14.5% 0 none);
-
-	--secondary: oklch(26.9% 0 none);
-	--secondary-foreground: oklch(98.5% 0 none);
-	--muted: oklch(26.9% 0 none);
-	--muted-foreground: oklch(70.8% 0 none);
-
-	--destructive: oklch(63.7% 0.237 25.331);
-	--destructive-foreground: oklch(14.5% 0 none);
-
-	--border: oklch(26.9% 0 none);
-	--input: oklch(26.9% 0 none);
-	--ring: oklch(70.5% 0.213 47.604);
-}
-
-/* @theme inline espone le variabili sopra come utility Tailwind
-   (bg-primary, text-foreground, ecc.): i componenti shadcn-svelte già
-   installati le usano così, senza bisogno di toccare i loro file. */
+/* @theme inline espone il ponte come utility Tailwind (bg-primary, text-muted-foreground, …):
+   i componenti shadcn già installati le usano così, senza toccare i loro file. `inline` fa sì
+   che Tailwind emetta un var() invece di copiare il valore, quindi la catena verso i token di
+   Vantage resta viva. */
 @theme inline {
-	--color-background: var(--background);
-	--color-foreground: var(--foreground);
-	--color-card: var(--card);
-	--color-card-foreground: var(--card-foreground);
-	--color-popover: var(--popover);
-	--color-popover-foreground: var(--popover-foreground);
-	--color-primary: var(--primary);
-	--color-primary-foreground: var(--primary-foreground);
-	--color-secondary: var(--secondary);
-	--color-secondary-foreground: var(--secondary-foreground);
-	--color-muted: var(--muted);
-	--color-muted-foreground: var(--muted-foreground);
-	--color-destructive: var(--destructive);
-	--color-destructive-foreground: var(--destructive-foreground);
-	--color-border: var(--border);
-	--color-input: var(--input);
-	--color-ring: var(--ring);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
 
-	--radius-sm: calc(var(--radius) - 4px);
-	--radius-md: calc(var(--radius) - 2px);
-	--radius-lg: var(--radius);
-	--radius-xl: calc(var(--radius) + 4px);
+  --radius-sm: calc(var(--radius) - 1px);
+  --radius-md: var(--radius);
+  --radius-lg: calc(var(--radius) + 2px);
+  --radius-xl: calc(var(--radius) + 4px);
 }
 
-/* D12 (.plan/DECISIONS.md): solo stack di font di sistema, nessun font
-   self-hosted — zero byte scaricati, zero rischio CSP. */
+/* ---------- Voce tipografica di Vantage ---------- */
+
+/* Geologica con gli angoli affilati (SHRP 100) sui titoli, arrotondata (SHRP 0) nel corpo:
+   è la differenza che fa leggere i titoli come incisi su una lastra invece che stampati. */
+h1,
+h2,
+h3 {
+  font-variation-settings: "SHRP" 100;
+}
+
 body {
-	font-family: system-ui, -apple-system, "Segoe UI Variable", "Segoe UI", Roboto, Helvetica, Arial,
-		sans-serif;
-	background-color: var(--background);
-	color: var(--foreground);
+  font-weight: 300;
+  font-variation-settings: "SHRP" 0;
 }
 
-/* Transizioni brevi ovunque, ma azzerate per chi ha chiesto di ridurre il
-   movimento (brief: "rispetto di prefers-reduced-motion") — una regola
-   globale invece di ripeterla per ogni componente. */
-@media (prefers-reduced-motion: reduce) {
-	*,
-	*::before,
-	*::after {
-		animation-duration: 0.01ms !important;
-		animation-iteration-count: 1 !important;
-		transition-duration: 0.01ms !important;
-		scroll-behavior: auto !important;
-	}
+/* Ogni cifra che si legge come misura (minuti, conteggi, byte, date) va in cifre tabulari con
+   l'unità un passo più piccola e smorzata: è la "voce misurata" del tema, e tiene allineate le
+   colonne di numeri nei registri del vault. */
+.num {
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+}
+
+.num .u {
+  color: var(--color-ink-3);
+  font-size: 0.75em;
+}
+
+/* ---------- Cornici ad angoli ---------- */
+
+/* Il contenitore primario di Vantage non è una card: è una cornice hairline disegnata SOLO ai
+   quattro angoli, con tick lunghi --tick. La maschera conica ritaglia il bordo lasciando
+   visibili gli angoli. Niente ombre, niente riempimento: la profondità viene dalla chiarezza
+   del fondo (paper, paper-2, paper-3), mai da un'ombra. */
+.ticks {
+  position: relative;
+}
+
+.ticks::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border: var(--rule-hair) solid var(--color-rule-2);
+  border-radius: var(--radius-card);
+  -webkit-mask: conic-gradient(
+      at var(--tick) var(--tick),
+      transparent 75%,
+      var(--mask-solid) 0
+    )
+    0 0 / calc(100% - var(--tick)) calc(100% - var(--tick));
+  mask: conic-gradient(at var(--tick) var(--tick), transparent 75%, var(--mask-solid) 0) 0
+    0 / calc(100% - var(--tick)) calc(100% - var(--tick));
+}
+
+/* ---------- Toast ---------- */
+
+/* svelte-sonner legge queste tre variabili dal proprio contenitore. Stavano in un attributo
+   style= inline in ui/sonner/sonner.svelte, che la CSP di produzione scarta: qui funzionano. */
+.toaster {
+	--normal-bg: var(--color-popover);
+	--normal-text: var(--color-popover-foreground);
+	--normal-border: var(--color-border);
+}
+
+/* ---------- Contenitore ---------- */
+
+/* Una sola ricetta per tutta l'app, applicata nel <main> e nella barra di navigazione di
+   routes/+layout.svelte. A schermi larghi crescono i margini, non la misura: un registro di
+   elementi largo 1600px non si legge. `.container` di base.css è la versione marketing
+   (gutter da 40px); questa è la versione da strumento. */
+.app-container {
+	width: 100%;
+	max-width: var(--container);
+	margin-inline: auto;
+	padding-inline: var(--gutter);
+}
+
+/* Il wrapper che SvelteKit inserisce attorno al corpo dell'app. In app.html era un
+   `style="display: contents"` inline, che la CSP di produzione scarta: così il wrapper
+   restava un box a blocchi nel flusso invece di essere trasparente al layout. */
+.sk-contents {
+	display: contents;
+}
+
+/* La live-region che SvelteKit inietta per annunciare i cambi di rotta agli screen reader.
+   Arriva con le sue regole in un attributo style= inline, che la CSP di produzione
+   (`style-src 'self'`) rifiuta: qui le stesse regole arrivano dal foglio di stile, così
+   l'elemento resta fuori dalla vista anche se l'attributo viene scartato. Non è codice
+   nostro e non possiamo toglierne l'attributo: la violazione resta a console, ma smette di
+   poter diventare un div di testo visibile in cima a ogni pagina. */
+#svelte-announcer {
+	position: absolute;
+	left: 0;
+	top: 0;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
 }

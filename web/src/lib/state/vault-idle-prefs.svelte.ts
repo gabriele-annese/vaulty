@@ -50,6 +50,16 @@ function writeMinutes(userId: string, n: number): void {
 class VaultIdlePrefs {
 	minutes: number = $state(DEFAULT_IDLE_TIMEOUT_MINUTES);
 
+	// `minutes` vale DEFAULT finché loadForUser() non ha letto il valore persistito, e quel
+	// momento arriva DOPO il body degli script dei componenti (loadForUser è chiamata da un
+	// $effect in routes/+layout.svelte, e gli effect girano al flush). Un componente che
+	// fotografa `minutes` all'inizializzazione legge quindi sempre 30, mai il valore vero —
+	// bug reale: la pagina Impostazioni mostrava 30 dopo ogni ricaricamento e, al salvataggio
+	// successivo, riscriveva 30 sopra la scelta dell'utente. `loaded` distingue "non ancora
+	// saputo" da "davvero 30": chi mostra il valore aspetta che sia true, chi lo fa solo
+	// scattare (il watcher di inattività) può ignorarlo, perché 30 è un default sicuro.
+	loaded: boolean = $state(false);
+
 	// `null` finché nessun utente è (ancora) autenticato: in quel caso setMinutes non ha dove
 	// persistere, resta solo in memoria (difesa in profondità, non dovrebbe capitare che
 	// l'utente tocchi questo controllo prima del login).
@@ -60,11 +70,13 @@ class VaultIdlePrefs {
 	 * cambia session.user?.user_id (incluso il primissimo valore, subito dopo il login):
 	 * vedi il commento in testa al file sul perché la preferenza è per-account e non
 	 * leggibile al costruttore. `userId = null` (logout) ripristina il default senza
-	 * persisterlo da nessuna parte.
+	 * persisterlo da nessuna parte, e riporta `loaded` a false: non c'è nessun utente di cui
+	 * conoscere la preferenza.
 	 */
 	loadForUser(userId: string | null): void {
 		this.#userId = userId;
 		this.minutes = userId ? readMinutes(userId) : DEFAULT_IDLE_TIMEOUT_MINUTES;
+		this.loaded = userId !== null;
 	}
 
 	/** Ignora valori non validi (< 1): lo stato in memoria resta quello precedente. */

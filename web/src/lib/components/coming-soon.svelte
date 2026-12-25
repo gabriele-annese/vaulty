@@ -14,10 +14,10 @@
 </script>
 
 <div class="flex min-h-[70vh] flex-col items-center justify-center gap-6 text-center">
-	<Mascot variant="full" mood="muted" class="h-32 w-auto sm:h-44" />
+	<Mascot variant="full" mood="scan" class="h-32 w-auto sm:h-44" />
 
 	<div class="flex flex-col gap-2">
-		<h1 class="text-3xl font-bold tracking-tight">{title}</h1>
+		<h1 class="text-section">{title}</h1>
 		<p class="text-muted-foreground max-w-md">{description}</p>
 	</div>
 

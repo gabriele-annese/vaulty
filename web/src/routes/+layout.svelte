@@ -4,12 +4,12 @@
 	import type { LayoutProps } from './$types';
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
-	import { ModeWatcher } from 'mode-watcher';
 	import { Toaster } from '#lib/components/ui/sonner/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import * as Dialog from '#lib/components/ui/dialog/index.ts';
 	import Mascot from '#lib/components/mascot.svelte';
 	import { cn } from '#lib/utils.ts';
+	import LiveDot from '#lib/components/vantage/live-dot.svelte';
 	import { session } from '#lib/state/session.svelte.ts';
 	import { vaultKeys } from '#lib/state/vault-keys.svelte.ts';
 	import { vaultIdlePrefs } from '#lib/state/vault-idle-prefs.svelte.ts';
@@ -36,7 +36,8 @@
 			...(session.user?.is_company_member
 				? [{ href: '/vault/aziendale', label: 'Vault aziendale' }]
 				: []),
-			{ href: '/impostazioni', label: 'Impostazioni' }
+			{ href: '/impostazioni', label: 'Impostazioni' },
+			{ href: '/informazioni', label: 'Informazioni' }
 		] satisfies { href: string; label: string }[]
 	);
 
@@ -58,8 +59,12 @@
 	// oggi non esisteva alcun segnale di sezione attiva.
 	function navLinkClass(href: string): string {
 		const active = isActive(href);
+		// Il trattino si posa SULLA riga di separazione dell'header (-bottom-[13px] = i 12px di
+		// padding inferiore della barra più il pixel del bordo), così la sezione attiva sembra
+		// agganciata alla riga invece che sottolineata: lo stesso gesto delle cornici ad angoli,
+		// un segno corto su un filo sottile.
 		const base =
-			'relative inline-flex shrink-0 items-center pb-1 transition-colors after:absolute after:inset-x-0 after:-bottom-0.5 after:h-0.5 after:origin-left after:bg-primary after:transition-transform';
+			'relative inline-flex shrink-0 items-center text-sm transition-colors after:absolute after:inset-x-0 after:-bottom-[13px] after:h-px after:origin-left after:bg-primary after:transition-transform';
 		return active
 			? `${base} text-foreground after:scale-x-100`
 			: `${base} text-muted-foreground hover:text-foreground after:scale-x-0`;
@@ -71,10 +76,10 @@
 	function mobileNavLinkClass(href: string): string {
 		const active = isActive(href);
 		return cn(
-			'flex h-11 items-center rounded-md px-3 text-sm',
+			'flex h-11 items-center rounded-card px-3 text-sm',
 			active
-				? 'bg-muted text-foreground font-medium'
-				: 'text-muted-foreground hover:bg-muted hover:text-foreground'
+				? 'bg-secondary text-foreground'
+				: 'text-muted-foreground hover:bg-secondary hover:text-foreground'
 		);
 	}
 
@@ -92,8 +97,13 @@
 	// preferenza è per-account, non per-dispositivo (vedi il commento in testa a
 	// vault-idle-prefs.svelte.ts — bug reale, due account sullo stesso browser si
 	// "passavano" a vicenda lo stesso valore prima di questa correzione).
+	// Attraverso un $derived, non leggendo session.user dentro l'effect: così la dipendenza è
+	// l'ID, non l'intero oggetto utente. Un session.refresh() sostituisce l'oggetto anche
+	// quando l'ID è identico, e rileggerebbe inutilmente localStorage sopra lo stato corrente.
+	const idlePrefsUserId = $derived(session.user?.user_id ?? null);
+
 	$effect(() => {
-		vaultIdlePrefs.loadForUser(session.user?.user_id ?? null);
+		vaultIdlePrefs.loadForUser(idlePrefsUserId);
 	});
 
 	// Blocco automatico per inattività (vedi #lib/state/vault-idle-prefs.svelte.ts): montato
@@ -139,13 +149,10 @@
 	<link rel="icon" type="image/png" href={favicon} />
 </svelte:head>
 
-<!-- disableHeadScriptInjection: OBBLIGATORIO con la nostra CSP script-src 'self' senza nonce
-     (D19, .plan/DECISIONS.md). Senza questo flag mode-watcher inietta uno <script> inline in
-     <svelte:head> per evitare il flash del tema al caricamento, che la CSP bloccherebbe. Il
-     tema si applica quindi in onMount invece che prima del primo paint: resta un breve flash
-     del tema sbagliato se il tema di sistema differisce dal default — compromesso già
-     accettato, non un bug da risolvere qui. -->
-<ModeWatcher disableHeadScriptInjection={true} />
+<!-- mode-watcher non c'è più: Vaulty è solo scuro (tema Vantage, vedi app.css). Con lui se ne
+     va anche il flash del tema sbagliato al primo paint, che la CSP `script-src 'self'` senza
+     nonce (D19) rendeva inevitabile — il colore di fondo ora è nel CSS, applicato prima di
+     qualunque JavaScript. -->
 
 <!-- Montato una sola volta per tutta l'app: le pagine (Condividi, Apri segreto, …) si
      limitano a chiamare toast() da 'svelte-sonner', serve che QUALCUNO monti il contenitore
@@ -153,10 +160,13 @@
 <Toaster />
 
 {#if session.status === 'authenticated'}
-	<header class="border-b">
-		<nav class="mx-auto flex max-w-4xl items-center justify-between gap-3 px-4 py-3">
-			<a href="/condividi" class="inline-flex shrink-0 items-center gap-1.5 text-sm font-semibold">
-				<Mascot variant="bust" class="size-6" />
+	<header class="border-border border-b">
+		<nav class="app-container flex items-center justify-between gap-4 py-3">
+			<a
+				href="/condividi"
+				class="text-foreground inline-flex h-11 shrink-0 items-center gap-2 text-sm tracking-[0.01em] sm:h-auto"
+			>
+				<Mascot variant="bust" mood="scan" class="size-6" />
 				Vaulty
 			</a>
 			<!--
@@ -165,12 +175,29 @@
 				fuori dai 640px — nessuno scroll necessario). Sotto `sm:` questa riga sparisce
 				del tutto: la navigazione vive invece nel pannello aperto dall'icona qui accanto.
 			-->
-			<div class="hidden items-center gap-4 text-sm sm:flex">
+			<div class="hidden items-center gap-6 sm:flex">
 				{#each navLinks as link (link.href)}
 					<a href={link.href} class={navLinkClass(link.href)}>{link.label}</a>
 				{/each}
 			</div>
-			<div class="flex shrink-0 items-center gap-2">
+			<div class="flex shrink-0 items-center gap-3">
+				<!--
+					Lo stato del vault, che prima non si vedeva da nessuna parte: l'app si
+					riblocca da sola dopo l'inattività (vedi l'effetto qui sopra) e nulla nella
+					chrome lo diceva — ci si accorgeva del blocco solo sbattendoci contro, cioè
+					ritrovandosi la richiesta di passphrase a metà di un'altra cosa.
+					Nel vocabolario di Vantage il lime significa "vivo": qui marca esattamente
+					questo. Il colore non è mai l'unico portatore, la parola è accanto.
+				-->
+				<span
+					class={cn(
+						'hidden items-center gap-1.5 text-sm sm:inline-flex',
+						vaultKeys.isUnlocked ? 'text-foreground' : 'text-muted-foreground'
+					)}
+				>
+					<LiveDot on={vaultKeys.isUnlocked} label="Stato del vault:" />
+					{vaultKeys.isUnlocked ? 'sbloccato' : 'bloccato'}
+				</span>
 				<Button variant="outline" size="sm" class="hidden sm:inline-flex" onclick={() => session.logout()}>
 					Esci
 				</Button>
@@ -203,24 +230,39 @@
 					</a>
 				{/each}
 			</nav>
-			<Dialog.Footer>
+			<Dialog.Footer class="sm:justify-between">
+				<span
+					class={cn(
+						'inline-flex items-center gap-1.5 text-sm',
+						vaultKeys.isUnlocked ? 'text-foreground' : 'text-muted-foreground'
+					)}
+				>
+					<LiveDot on={vaultKeys.isUnlocked} label="Stato del vault:" />
+					{vaultKeys.isUnlocked ? 'sbloccato' : 'bloccato'}
+				</span>
 				<Button variant="outline" onclick={() => session.logout()}>Esci</Button>
 			</Dialog.Footer>
 		</Dialog.Content>
 	</Dialog.Root>
 {:else if session.status === 'anonymous'}
-	<header class="border-b">
-		<nav class="mx-auto max-w-4xl px-4 py-3">
-			<span class="inline-flex items-center gap-1.5 text-sm font-semibold">
-				<Mascot variant="bust" class="size-6" />
+	<header class="border-border border-b">
+		<nav class="app-container flex items-center justify-between gap-4 py-3">
+			<span class="text-foreground inline-flex h-11 items-center gap-2 text-sm tracking-[0.01em] sm:h-auto">
+				<Mascot variant="bust" mood="scan" class="size-6" />
 				Vaulty
 			</span>
+			<!-- /informazioni è pubblica: è l'unica cosa che un visitatore non autenticato può
+			     leggere, quindi da qui dev'essere raggiungibile. -->
+			<a href="/informazioni" class={navLinkClass('/informazioni')}>Informazioni</a>
 		</nav>
 	</header>
 {/if}
 <!-- status === 'unknown' (caricamento iniziale di /api/me): nessuna barra, per evitare che ne
      compaia una (quella giusta o quella sbagliata) e poi cambi un istante dopo. -->
 
-<main class="mx-auto max-w-4xl px-4 py-6">
+<!-- L'UNICA ricetta di contenitore dell'app (.app-container, in app.css). Prima ogni pagina
+     ne aggiungeva uno proprio DENTRO questo: la larghezza del contenuto saltava fra 512, 672 e
+     896 pixel passando da una sezione all'altra, e su quattro pagine il padding era doppio. -->
+<main class="app-container py-8">
 	{@render children()}
 </main>

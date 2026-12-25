@@ -310,7 +310,7 @@
 					</div>
 				</div>
 			{:else if fileName}
-				<div class="flex items-center gap-3 rounded-md border p-3">
+				<div class="rounded-card border-border bg-card flex items-center gap-3 border p-3">
 					<FileIcon class="text-muted-foreground size-5 shrink-0" />
 					<div class="min-w-0 flex-1">
 						<p class="truncate text-sm">{fileName}</p>
@@ -330,8 +330,8 @@
 					ondragleave={() => (dragOver = false)}
 					ondrop={onDrop}
 					class={cn(
-						'flex cursor-pointer flex-col items-center gap-2 rounded-md border-2 border-dashed p-6 text-center transition-colors',
-						dragOver ? 'border-primary bg-muted' : 'border-border hover:bg-muted/50'
+						'flex cursor-pointer flex-col items-center gap-2 rounded-card border border-dashed p-6 text-center transition-colors',
+						dragOver ? 'border-primary bg-card' : 'border-[var(--color-rule-2)] hover:bg-card'
 					)}
 				>
 					<UploadIcon class="text-muted-foreground size-6" />
@@ -349,7 +349,7 @@
 						value={folderId ?? ''}
 						onchange={onFolderChange}
 						disabled={busy}
-						class="border-input focus-visible:ring-ring/50 h-11 sm:h-9 w-full appearance-none rounded-md border bg-background px-3 pr-8 text-sm outline-none focus-visible:ring-3 disabled:opacity-50"
+						class="border-input focus-visible:ring-ring/50 h-11 sm:h-9 w-full appearance-none rounded-card border bg-card px-3 pr-8 text-sm outline-none focus-visible:ring-3 disabled:opacity-50"
 					>
 						{#each folderOptions as option (option.id ?? 'root')}
 							<option value={option.id ?? ''}>{option.label}</option>
@@ -361,7 +361,7 @@
 
 			<div class="flex flex-col gap-1.5">
 				<Label for="item-tags">Tag</Label>
-				<div class="border-input focus-within:ring-ring/50 flex flex-wrap items-center gap-1.5 rounded-md border bg-background px-2 py-1.5 focus-within:ring-3">
+				<div class="border-input focus-within:ring-ring/50 rounded-card bg-card flex flex-wrap items-center gap-1.5 border px-2 py-1.5 focus-within:ring-3">
 					{#each tags as tag (tag)}
 						<Badge variant="secondary">
 							{tag}

@@ -7,18 +7,13 @@
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
-	import {
-		Card,
-		CardContent,
-		CardHeader,
-		CardTitle,
-		CardDescription,
-		CardFooter
-	} from '#lib/components/ui/card/index.js';
+	import { Separator } from '#lib/components/ui/separator/index.js';
+	import Ticks from '#lib/components/vantage/ticks.svelte';
+	import Measure from '#lib/components/vantage/measure.svelte';
+	import LiveDot from '#lib/components/vantage/live-dot.svelte';
 	import { Alert, AlertTitle, AlertDescription } from '#lib/components/ui/alert/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import SegmentedControl from '#lib/components/segmented-control.svelte';
-	import Mascot from '#lib/components/mascot.svelte';
 	import { toast } from 'svelte-sonner';
 	import CopyIcon from '@lucide/svelte/icons/copy';
 	import CheckIcon from '@lucide/svelte/icons/check';
@@ -164,145 +159,161 @@
 	}
 </script>
 
-<div class="mx-auto flex max-w-lg flex-col gap-4 p-4">
+<!-- Banco di lavoro, non una Card: a sinistra si compone il segreto, a destra si decide
+     quanto dura e come muore. Prima era una colonna sola larga 512px dentro un contenitore
+     largo 896, con i parametri infilati in mezzo al modulo.
+
+     La stessa spiegazione ("il link muore alla prima lettura") compariva QUATTRO volte nello
+     stesso schermo: nella descrizione della Card, sotto i preset di scadenza, dentro
+     l'etichetta dell'interruttore e di nuovo nella schermata del link pronto. Ora sta una
+     volta sola, accanto all'interruttore, cioè dove la decisione si prende davvero. -->
+<div class="flex flex-col gap-8">
 	{#if stato === 'form'}
-		<Card>
-			<CardHeader>
-				<CardTitle>Condividi un segreto</CardTitle>
-				<CardDescription>
-					{#if distruggiAllaLettura}
-						Crea un link che si autodistrugge dopo la prima lettura: non appena qualcuno lo apre
-						e ne vede il contenuto, il link smette di funzionare per sempre, anche per te.
-					{:else}
-						Crea un link che resta leggibile più volte, finché non scade.
-					{/if}
-				</CardDescription>
-			</CardHeader>
-			<CardContent>
-				<form class="flex flex-col gap-4" onsubmit={condividi}>
-					<SegmentedControl options={tipoOptions} bind:value={tipo} ariaLabel="Tipo di contenuto" />
+		<h1>Condividi un segreto</h1>
 
-					{#if tipo === 'text'}
-						<div class="flex flex-col gap-2">
-							<Label for="testo-segreto">Il segreto da condividere</Label>
-							<Textarea
-								id="testo-segreto"
-								bind:value={testo}
-								placeholder="Scrivi qui la password, la chiave o il messaggio da condividere…"
-								rows={5}
-							/>
-						</div>
-					{:else}
-						<div class="flex flex-col gap-2">
-							<Label for="file-segreto">Il file da condividere</Label>
-							<Input id="file-segreto" type="file" bind:files={fileList} />
-							{#if fileList?.[0]}
-								<p class="text-muted-foreground text-sm">
-									{fileList[0].name} · {Math.ceil(fileList[0].size / 1024)} KB
-								</p>
-							{/if}
-							<p class="text-muted-foreground text-sm">Dimensione massima: 10 MB.</p>
-						</div>
-					{/if}
+		<form class="grid items-start gap-6 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]" onsubmit={condividi}>
+			<div class="flex flex-col gap-4">
+				<SegmentedControl options={tipoOptions} bind:value={tipo} ariaLabel="Tipo di contenuto" />
 
-					<fieldset class="flex flex-col gap-2">
-						<legend class="text-sm font-medium"
-							>Per quanto tempo il link deve restare disponibile</legend
-						>
-						<SegmentedControl options={ttlOptions} bind:value={ttlSeconds} ariaLabel="Scadenza del link" />
+				{#if tipo === 'text'}
+					<div class="flex flex-col gap-2">
+						<Label for="testo-segreto">Il segreto da condividere</Label>
+						<Textarea
+							id="testo-segreto"
+							bind:value={testo}
+							placeholder="Scrivi qui la password, la chiave o il messaggio da condividere…"
+							rows={12}
+							class="min-h-64"
+						/>
+					</div>
+				{:else}
+					<div class="flex flex-col gap-2">
+						<Label for="file-segreto">Il file da condividere</Label>
+						<Input id="file-segreto" type="file" bind:files={fileList} />
+						{#if fileList?.[0]}
+							<p class="text-muted-foreground flex items-center gap-2 text-sm">
+								<span class="min-w-0 truncate">{fileList[0].name}</span>
+								<Measure value={Math.ceil(fileList[0].size / 1024)} unit="KB" size="sm" />
+							</p>
+						{/if}
 						<p class="text-muted-foreground text-sm">
-							{#if distruggiAllaLettura}
-								In ogni caso, il link smette di funzionare non appena qualcuno lo apre e ne vede
-								il contenuto — non serve aspettare la scadenza.
-							{:else}
-								Con "distruggi dopo la prima lettura" disattivato, il link resta leggibile più
-								volte fino a questa scadenza.
-							{/if}
+							Dimensione massima: <Measure value="10" unit="MB" size="sm" />
 						</p>
+					</div>
+				{/if}
+
+				{#if erroreForm}
+					<Alert variant="destructive">
+						<AlertTitle>Non è stato possibile creare il link</AlertTitle>
+						<AlertDescription>{erroreForm}</AlertDescription>
+					</Alert>
+				{/if}
+			</div>
+
+			<div class="flex flex-col gap-4">
+				<Ticks class="flex flex-col gap-5">
+					<fieldset class="flex flex-col gap-2">
+						<legend class="mb-2 text-sm">Per quanto tempo il link resta disponibile</legend>
+						<SegmentedControl
+							options={ttlOptions}
+							bind:value={ttlSeconds}
+							ariaLabel="Scadenza del link"
+						/>
 					</fieldset>
 
+					<Separator />
+
+					<!-- L'unico punto dello schermo che spiega la distruzione alla lettura: è anche
+					     l'unico in cui si può cambiarla. -->
 					<label
 						for="distruggi-alla-lettura"
-						class="group/field-label hover:bg-muted -mx-2 -my-1 flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 transition-colors"
+						class="group/field-label hover:bg-secondary -mx-2 -my-1 flex cursor-pointer items-start gap-3 rounded-card px-2 py-1 transition-colors"
 					>
-						<FlameIcon class="text-muted-foreground size-4 shrink-0" />
-						<div class="flex min-w-0 flex-1 flex-col gap-0.5">
-							<span class="text-sm leading-none font-medium">Distruggi dopo la prima lettura</span>
+						<FlameIcon class="text-muted-foreground mt-0.5 size-4 shrink-0" />
+						<div class="flex min-w-0 flex-1 flex-col gap-1">
+							<span class="text-foreground text-sm leading-none">Distruggi dopo la prima lettura</span>
 							<p class="text-muted-foreground text-sm">
 								{#if distruggiAllaLettura}
-									Attivo: una sola persona potrà aprire il link.
+									Una sola persona potrà aprirlo: subito dopo, il link smette di
+									funzionare per sempre, anche per te.
 								{:else}
-									Disattivato: il link resterà consultabile da chiunque lo abbia, fino alla
+									Chiunque abbia il link potrà rileggerlo quante volte vuole, fino alla
 									scadenza.
 								{/if}
 							</p>
 						</div>
 						<Switch
-						id="distruggi-alla-lettura"
-						aria-label="Distruggi dopo la prima lettura"
-						bind:checked={distruggiAllaLettura}
-					/>
+							id="distruggi-alla-lettura"
+							aria-label="Distruggi dopo la prima lettura"
+							bind:checked={distruggiAllaLettura}
+						/>
 					</label>
+				</Ticks>
 
-					{#if erroreForm}
-						<Alert variant="destructive">
-							<AlertTitle>Non è stato possibile creare il link</AlertTitle>
-							<AlertDescription>{erroreForm}</AlertDescription>
-						</Alert>
-					{/if}
-
-					<Button type="submit" disabled={inCorso}>
-						{inCorso ? 'Creazione del link…' : 'Crea il link'}
-					</Button>
-				</form>
-			</CardContent>
-		</Card>
-	{:else}
-		<Card>
-			<CardHeader>
-				<div class="flex items-center gap-2">
-					<Mascot variant="bust" class="size-8" />
-					<CardTitle>Il link è pronto</CardTitle>
-				</div>
-				<CardDescription>
-					{#if distruzioneSceltaPerQuestoLink}
-						Il link funziona una sola volta: appena viene aperto e il contenuto viene mostrato,
-						smette di funzionare per chiunque, incluso tu se lo riapri. Resterà disponibile al
-						massimo per {scadenzaScelta}, ma solo se nessuno lo apre prima.
-					{:else}
-						Il link resterà consultabile più volte, da chiunque lo abbia, per {scadenzaScelta}.
-					{/if}
-				</CardDescription>
-			</CardHeader>
-			<CardContent>
-				<div class="flex flex-col gap-2">
-					<Label for="link-pronto">Link da condividere</Label>
-					<div class="flex gap-2">
-						<Input id="link-pronto" readonly value={linkCompleto} onclick={selezionaTutto} />
-						<Button
-							type="button"
-							variant="outline"
-							size="icon"
-							onclick={copiaLink}
-							aria-label="Copia il link"
-						>
-							{#if copiato}
-								<CheckIcon />
-							{:else}
-								<CopyIcon />
-							{/if}
-						</Button>
-					</div>
-					{#if copiato}
-						<p class="text-muted-foreground text-sm">Copiato.</p>
-					{/if}
-				</div>
-			</CardContent>
-			<CardFooter>
-				<Button type="button" variant="secondary" onclick={nuovoSegreto}>
-					Condividi un altro segreto
+				<Button type="submit" disabled={inCorso} class="w-full">
+					{inCorso ? 'Creazione del link…' : 'Crea il link'}
 				</Button>
-			</CardFooter>
-		</Card>
+			</div>
+		</form>
+	{:else}
+		<!-- Il momento lime della schermata: qualcosa è stato creato ed è vivo. Qui la frase
+		     NON ripete la regola generale, dice i fatti di QUESTO link. -->
+		<div class="flex flex-col gap-3">
+			<span class="text-muted-foreground flex items-center gap-2 text-sm">
+				<LiveDot label="Stato del link:" />
+				attivo
+			</span>
+			<h1>Il link è pronto</h1>
+		</div>
+
+		<Ticks padding="lg" class="flex flex-col gap-6">
+			<div class="flex flex-col gap-2">
+				<Label for="link-pronto">Link da condividere</Label>
+				<div class="flex gap-2">
+					<Input id="link-pronto" readonly value={linkCompleto} onclick={selezionaTutto} />
+					<Button
+						type="button"
+						variant="outline"
+						size="icon"
+						onclick={copiaLink}
+						aria-label="Copia il link"
+					>
+						{#if copiato}
+							<CheckIcon />
+						{:else}
+							<CopyIcon />
+						{/if}
+					</Button>
+				</div>
+				{#if copiato}
+					<p class="text-muted-foreground text-sm">Copiato.</p>
+				{/if}
+			</div>
+
+			<Separator />
+
+			<dl class="grid gap-4 sm:grid-cols-2">
+				<div class="flex flex-col gap-1">
+					<dt class="text-muted-foreground text-sm">Scade fra</dt>
+					<dd><Measure value={scadenzaScelta} /></dd>
+				</div>
+				<div class="flex flex-col gap-1">
+					<dt class="text-muted-foreground text-sm">Aperture consentite</dt>
+					<dd>
+						{#if distruzioneSceltaPerQuestoLink}
+							<Measure value="1" unit="sola, poi si distrugge" />
+						{:else}
+							<Measure value="illimitate" />
+						{/if}
+					</dd>
+				</div>
+			</dl>
+		</Ticks>
+
+		<div>
+			<Button type="button" variant="outline" onclick={nuovoSegreto}>
+				Condividi un altro segreto
+			</Button>
+		</div>
 	{/if}
 </div>

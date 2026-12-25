@@ -7,6 +7,8 @@
 	import { page } from '$app/state';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import Mascot from '#lib/components/mascot.svelte';
+	import Measure from '#lib/components/vantage/measure.svelte';
+	import SectionCut from '#lib/components/vantage/section-cut.svelte';
 
 	const isNotFound = $derived(page.status === 404);
 
@@ -31,24 +33,37 @@
 	const quote = quotes[Math.floor(Math.random() * quotes.length)];
 </script>
 
-<div class="flex min-h-[70vh] flex-col items-center justify-center gap-6 text-center">
+<!-- Il codice di stato e il messaggio del server erano invisibili: la pagina diceva solo
+     "Questo segreto non esiste (più)" per qualunque errore, quindi un 404 e un 500 si
+     leggevano identici, e il messaggio che il server aveva preso la briga di mandare
+     ("Pagina non trovata", vedi vault/aziendale/+layout.ts) non arrivava mai a nessuno.
+     Ora il codice è una misura, in cifre tabulari, accanto al motivo. -->
+<div class="flex min-h-[64vh] flex-col items-center justify-center gap-8 text-center">
 	<Mascot variant="full" mood="sad" mirror class="h-28 w-auto sm:h-36" />
 
-	<div class="flex flex-col gap-2">
-		<h1 class="text-3xl font-bold tracking-tight">
+	<div class="flex flex-col items-center gap-3">
+		<p class="text-muted-foreground flex items-center gap-2 text-sm">
+			<Measure value={page.status} size="sm" />
+			{#if page.error?.message}
+				<span>{page.error.message}</span>
+			{/if}
+		</p>
+		<h1 class="text-section max-w-xl">
 			{isNotFound ? 'Questo segreto non esiste (più).' : 'Qualcosa è andato storto.'}
 		</h1>
 		<p class="text-muted-foreground max-w-md">
 			{isNotFound
-				? 'Il link potrebbe essere già stato letto una volta — ed è così che dovrebbe funzionare.'
+				? 'Il link potrebbe essere già stato letto una volta, ed è così che dovrebbe funzionare.'
 				: 'Ci scusiamo per il disagio: nel frattempo, il resto del vault è al sicuro.'}
 		</p>
 	</div>
 
+	<SectionCut height={56} class="w-full max-w-sm opacity-60" />
+
 	<blockquote class="text-muted-foreground max-w-sm text-sm italic">
 		«{quote.text}»
 		<footer class="mt-1 not-italic">
-			— {quote.author}{#if quote.source}, <cite>{quote.source}</cite>{/if}
+			{quote.author}{#if quote.source}, <cite>{quote.source}</cite>{/if}
 		</footer>
 	</blockquote>
 

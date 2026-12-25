@@ -7,7 +7,9 @@
 	// poter "bruciare" il link da solo.
 	import { onDestroy, onMount } from 'svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '#lib/components/ui/card/index.js';
+	import Ticks from '#lib/components/vantage/ticks.svelte';
+	import PointCloud from '#lib/components/vantage/point-cloud.svelte';
+	import LiveDot from '#lib/components/vantage/live-dot.svelte';
 	import { Alert, AlertTitle, AlertDescription } from '#lib/components/ui/alert/index.js';
 	import Mascot from '#lib/components/mascot.svelte';
 	import { toast } from 'svelte-sonner';
@@ -124,12 +126,29 @@
 	}
 </script>
 
-<div class="mx-auto flex max-w-lg flex-col gap-4 p-4">
-	<Card>
-		<CardHeader>
-			<CardTitle>Apri il segreto</CardTitle>
-		</CardHeader>
-		<CardContent>
+<!-- La pagina pubblica: la vede chi riceve un link, spesso senza sapere cosa sia Vaulty. Per
+     questo è l'unica altra pagina (con /login) composta per essere LETTA, non usata.
+
+     La sezione di punti sta ACCANTO al pannello, mai dietro il contenuto: è un divieto
+     esplicito di Vantage, e qui il contenuto è un segreto da leggere con attenzione.
+     Il momento lime è la rivelazione: il segreto trovato. -->
+<div class="flex min-h-[60vh] flex-col justify-center gap-8">
+	<div class="grid gap-8 md:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)] md:items-center">
+		<div class="flex flex-col items-center gap-5 text-center md:items-start md:text-left">
+			<!-- La stessa mascotte rilevata di /login: chi apre un link condiviso spesso non ha
+			     mai visto Vaulty, e questa è la prima e unica pagina in cui lo incontra. Su
+			     schermo stretto si rimpicciolisce e resta sopra il pannello, non sparisce. -->
+			<PointCloud size={460} class="aspect-square w-36 shrink-0 sm:w-48 md:w-56" />
+			<h1 class="text-section">Apri il segreto</h1>
+			<p class="text-muted-foreground text-sm">
+				Cifrato nel browser di chi te l'ha mandato: il server non ha mai visto il contenuto.
+			</p>
+			<a href="/informazioni" class="text-muted-foreground hover:text-foreground text-sm underline underline-offset-4">
+				Cos'è Vaulty
+			</a>
+		</div>
+
+		<Ticks padding="lg">
 			{#if stato === 'manca-chiave'}
 				<Alert variant="destructive">
 					<AlertTitle>Link incompleto</AlertTitle>
@@ -139,17 +158,17 @@
 					</AlertDescription>
 				</Alert>
 			{:else if stato === 'pronto' || stato === 'in-corso'}
-				<div class="flex flex-col gap-3">
-					<CardDescription>
+				<div class="flex flex-col gap-4">
+					<p class="text-muted-foreground text-sm">
 						Il segreto si autodistrugge dopo questa lettura: una volta mostrato, questo link non
 						funzionerà mai più, nemmeno per te. Mostralo solo quando sei pronto a vederlo.
-					</CardDescription>
+					</p>
 					<Button type="button" onclick={mostra} disabled={stato === 'in-corso'}>
 						{stato === 'in-corso' ? 'Sto recuperando il segreto…' : 'Mostra il segreto'}
 					</Button>
 				</div>
 			{:else if stato === 'non-disponibile'}
-				<div class="flex flex-col items-center gap-3">
+				<div class="flex flex-col items-center gap-4">
 					<Mascot variant="bust" mood="sad" class="h-20 w-auto" />
 					<Alert variant="destructive">
 						<AlertTitle>Questo link non è più disponibile</AlertTitle>
@@ -160,7 +179,7 @@
 					</Alert>
 				</div>
 			{:else if stato === 'errore-rete'}
-				<div class="flex flex-col gap-3">
+				<div class="flex flex-col gap-4">
 					<Alert variant="destructive">
 						<AlertTitle>Qualcosa è andato storto</AlertTitle>
 						<AlertDescription>
@@ -168,7 +187,7 @@
 							ancora consumato: puoi riprovare.
 						</AlertDescription>
 					</Alert>
-					<Button type="button" onclick={mostra}>Riprova</Button>
+					<div><Button type="button" onclick={mostra}>Riprova</Button></div>
 				</div>
 			{:else if stato === 'errore-decifratura'}
 				<Alert variant="destructive">
@@ -181,19 +200,31 @@
 					</AlertDescription>
 				</Alert>
 			{:else if stato === 'testo' && plain?.t === 'text'}
-				<div class="flex flex-col gap-3">
-					<p class="bg-muted rounded-md p-3 text-sm whitespace-pre-wrap break-words">{plain.d}</p>
-					<Button type="button" variant="outline" onclick={copiaTesto}>Copia</Button>
+				<div class="flex flex-col gap-4">
+					<span class="text-muted-foreground flex items-center gap-2 text-sm">
+						<LiveDot label="Esito:" />
+						segreto decifrato
+					</span>
+					<!-- Monospace per scelta, non per decorazione: in una password "l", "1" e "I" si
+					     distinguono solo con un carattere a larghezza fissa. -->
+					<p class="bg-card rounded-card border-border border p-4 font-mono text-sm break-words whitespace-pre-wrap">
+						{plain.d}
+					</p>
+					<div><Button type="button" variant="outline" onclick={copiaTesto}>Copia</Button></div>
 				</div>
 			{:else if stato === 'file' && plain?.t === 'file' && fileUrl}
-				<div class="flex flex-col gap-3">
+				<div class="flex flex-col gap-4">
+					<span class="text-muted-foreground flex items-center gap-2 text-sm">
+						<LiveDot label="Esito:" />
+						file decifrato
+					</span>
 					<p class="text-muted-foreground text-sm">
 						Per sicurezza il file non viene aperto automaticamente: scaricalo e aprilo con
 						un'applicazione di tua scelta.
 					</p>
-					<Button href={fileUrl} download={plain.n}>Scarica {plain.n}</Button>
+					<div><Button href={fileUrl} download={plain.n}>Scarica {plain.n}</Button></div>
 				</div>
 			{/if}
-		</CardContent>
-	</Card>
+		</Ticks>
+	</div>
 </div>

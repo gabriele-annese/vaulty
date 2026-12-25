@@ -1,0 +1,106 @@
+/* Token del tema Vantage (Hallmark), sorgente unica di colore, tipografia, spazio e motion.
+   Due rinomini rispetto allo scaffold, perché shadcn-svelte usa gli stessi due nomi con un
+   significato diverso (vedi il ponte in app.css):
+     --color-accent  (segnale lime di Hallmark) -> --color-signal
+     --color-muted   (inchiostro smorzato)      -> --color-ink-3
+   Per shadcn `accent` è una superficie di hover e `muted` uno sfondo quieto: lasciarli
+   sovrapposti avrebbe dipinto di lime ogni hover. */
+@theme static {
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-md: 1rem;
+  --text-lg: 1.2rem;
+  --text-xl: 1.44rem;
+  --text-2xl: 1.728rem;
+  --text-3xl: 2.074rem;
+  --text-display-s: 1.44rem;
+  --text-display: 1.728rem;
+  --text-section: 1.2rem;
+  --text-title: 1rem;
+  --text-lead: 1rem;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --color-error: oklch(72% 0.15 27);
+  --color-success: oklch(76% 0.13 150);
+  --color-paper: oklch(13.5% 0.012 235);
+  --color-paper-2: oklch(17% 0.014 235);
+  --color-paper-3: oklch(21% 0.016 235);
+  --color-ink: oklch(95% 0.006 230);
+  --color-ink-2: oklch(82% 0.012 230);
+  --color-ink-3: oklch(66% 0.016 230);
+  --color-rule: oklch(27% 0.014 235);
+  --color-rule-2: oklch(34% 0.016 235);
+  --color-signal: oklch(89% 0.19 126);
+  --color-signal-hi: oklch(93% 0.17 126);
+  --color-signal-ink: oklch(19% 0.04 126);
+  --color-focus: oklch(89% 0.19 126);
+  --color-slot: oklch(21% 0.016 235);
+  --font-display: "Geologica", ui-sans-serif, system-ui, sans-serif;
+  --font-body: "Geologica", ui-sans-serif, system-ui, sans-serif;
+  --radius-card: 4px;
+  --radius-pill: 999px;
+  --shadow-card: none;
+  --tracking-display: -0.035em;
+  /* Fuori scala di proposito. Lo scaffold scrive la scala fissa delle schermate applicative
+     (ratio 1.2, nessun titolo fluido), giusta per /condividi, /vault e /impostazioni, dove si
+     lavora. /login e /s/[id] però si LEGGONO, e sono le due pagine viste da chi non conosce
+     ancora Vaulty: lì il titolo è il titolo di una pagina, non l'intestazione di un pannello. */
+  --text-hero: clamp(2.6rem, 6vw, 4.2rem);
+}
+:root {
+  color-scheme: dark;
+  --space-3xs: 2px;
+  --space-2xs: 4px;
+  --space-xs: 8px;
+  --space-sm: 12px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  --space-xl: 40px;
+  --space-2xl: 64px;
+  --space-3xl: 96px;
+  --space-4xl: 144px;
+  --dur-micro: 120ms;
+  --dur-short: 220ms;
+  --dur-long: 420ms;
+  --container: 1120px;
+  --gutter: 40px;
+  --gap-columns: 32px;
+  --section-gap-s: 120px;
+  --section-gap: 144px;
+  --section-gap-l: 176px;
+  --z-base: 1;
+  --z-raised: 10;
+  --z-dropdown: 100;
+  --z-sticky: 200;
+  --z-sticky-nav: 300;
+  --z-modal: 400;
+  --z-toast: 500;
+  --z-tooltip: 600;
+  --point-lo: oklch(42% 0.04 245);
+  --point-mid: oklch(70% 0.04 232);
+  --point-hi: oklch(96% 0.02 215);
+  --rule-hair: 1px;
+  --tick: 10px;
+  --display-weight: 300;
+  /* Colore opaco per le maschere CSS. In una maschera conta solo il canale alfa, il colore è
+     indifferente: sta qui perché ogni valore cromatico del progetto passa da un token. */
+  --mask-solid: #000;
+}
+@media (max-width: 60rem) {
+  :root {
+    --gutter: 24px;
+    --section-gap-s: 80px;
+    --section-gap: 96px;
+    --section-gap-l: 120px;
+  }
+}
+@media (max-width: 40rem) {
+  :root {
+    --gutter: 16px;
+    --section-gap-s: 56px;
+    --section-gap: 72px;
+    --section-gap-l: 96px;
+    --gap-columns: 16px;
+  }
+}

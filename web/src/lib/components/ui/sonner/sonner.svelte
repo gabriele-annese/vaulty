@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { mode } from "mode-watcher";
 	import { Toaster as Sonner, type ToasterProps as SonnerProps } from "svelte-sonner";
 	import Loader2Icon from '@lucide/svelte/icons/loader-2';
 	import CircleCheckIcon from '@lucide/svelte/icons/circle-check';
@@ -10,10 +9,16 @@
 	let { ...restProps }: SonnerProps = $props();
 </script>
 
+<!-- `theme` è fisso a dark: Vaulty non ha più un tema chiaro (vedi app.css), quindi non c'è
+     nulla da osservare e mode-watcher è stato rimosso dal progetto.
+
+     Le tre variabili di svelte-sonner (--normal-bg/-text/-border) stavano in un attributo
+     style= inline, che la CSP di produzione (`style-src 'self'` senza 'unsafe-inline', vedi
+     internal/api/middleware.go) scarta in silenzio: i toast prendevano i colori predefiniti
+     della libreria, non quelli del tema. Ora stanno in app.css, su .toaster. -->
 <Sonner
-	theme={mode.current}
+	theme="dark"
 	class="toaster group"
-	style="--normal-bg: var(--color-popover); --normal-text: var(--color-popover-foreground); --normal-border: var(--color-border);"
 	toastOptions={{
 		classes: {
 			toast: "cn-toast",

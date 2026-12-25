@@ -34,18 +34,17 @@
 		sanitizeFolderTree,
 		FolderCycleError
 	} from '#lib/vault/folders.ts';
-	import * as Card from '#lib/components/ui/card/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Alert, AlertDescription } from '#lib/components/ui/alert/index.ts';
 	import ItemForm, { type EditableItemContent } from '#lib/components/vault/item-form.svelte';
 	import ConfirmDialog from '#lib/components/vault/confirm-dialog.svelte';
 	import ItemViewDialog from '#lib/components/vault/item-view-dialog.svelte';
 	import VaultToolbar from '#lib/components/vault/vault-toolbar.svelte';
+	import Ticks from '#lib/components/vantage/ticks.svelte';
+	import StatePanel from '#lib/components/vantage/state-panel.svelte';
 	import FolderDialog, { type ParentOption } from '#lib/components/vault/folder-dialog.svelte';
 	import BrowseEntry from '#lib/components/vault/browse-entry.svelte';
-	import Mascot from '#lib/components/mascot.svelte';
 	import PlusIcon from '@lucide/svelte/icons/plus';
-	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
 
 	const BASE = '/api/vault/personal';
 
@@ -459,87 +458,88 @@
 	}
 </script>
 
-<div class="mx-auto flex max-w-2xl flex-col gap-4 p-4">
-	<Card.Root>
-		<Card.Header>
-			<Card.Title>Vault personale</Card.Title>
-			<Card.Description>
-				I testi e i file che salvi qui sono cifrati in questo browser: solo tu puoi
-				leggerli.
-			</Card.Description>
-			<Card.Action>
-				<Button size="sm" onclick={openCreate}>
-					<PlusIcon />
-					Nuovo elemento
-				</Button>
-			</Card.Action>
-		</Card.Header>
-		<Card.Content class="flex flex-col gap-4">
-			<VaultToolbar
-				bind:search
-				bind:viewMode
-				{allTags}
-				{selectedTags}
-				{breadcrumb}
-				onNavigate={navigateFolder}
-				onNewFolder={openNewFolder}
-			/>
+<!-- Il registro degli elementi È la firma di questo strumento: non sta dentro una Card con
+     un'intestazione sopra, è il contenuto della schermata. Il contenitore annidato
+     (max-w-2xl + p-4 dentro il contenitore del layout) è sparito: una sola ricetta, nel
+     layout radice. -->
+<div class="flex flex-col gap-6">
+	<div class="flex flex-wrap items-end justify-between gap-4">
+		<div class="flex flex-col gap-1.5">
+			<h1>Vault personale</h1>
+			<p class="text-muted-foreground text-sm">
+				I testi e i file che salvi qui sono cifrati in questo browser: solo tu puoi leggerli.
+			</p>
+		</div>
+		<Button onclick={openCreate}>
+			<PlusIcon />
+			Nuovo elemento
+		</Button>
+	</div>
 
-			{#if loadError}
-				<Alert variant="destructive"><AlertDescription>{loadError}</AlertDescription></Alert>
-			{:else if loading}
-				<div class="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground">
-					<LoaderCircleIcon class="size-4 animate-spin" />
-					Caricamento in corso…
-				</div>
-			{:else if browsed.length === 0}
-				{#if search.trim() !== ''}
-					<p class="text-muted-foreground py-8 text-center text-sm">
-						Nessun risultato per questa ricerca.
-					</p>
-				{:else if currentFolderId !== null}
-					<p class="text-muted-foreground py-8 text-center text-sm">Questa cartella è vuota.</p>
-				{:else}
-					<div class="flex flex-col items-center gap-2 py-8">
-						<Mascot variant="bust" mood="muted" class="h-16 w-auto" />
-						<p class="text-muted-foreground text-center text-sm">
-							Non hai ancora salvato nulla. Usa "Nuovo elemento" per iniziare.
-						</p>
-					</div>
-				{/if}
-			{:else if viewMode === 'list'}
-				<ul class="flex flex-col divide-y divide-border">
-					{#each browsed as entry (entry.kind === 'folder' ? entry.node.id : entry.entry.item.id)}
-						<BrowseEntry
-							mode="list"
-							{entry}
-							onOpenItem={(e) => openView(e, entry.kind === 'item' ? entry.pathLabel : undefined)}
-							onNavigateFolder={navigateFolder}
-							onEditItem={openEdit}
-							onDeleteItem={askDelete}
-							onRenameFolder={openRenameFolder}
-							onDeleteFolder={askDeleteFolder}
-						/>
-					{/each}
-				</ul>
-			{:else}
-				<div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
-					{#each browsed as entry (entry.kind === 'folder' ? entry.node.id : entry.entry.item.id)}
-						<BrowseEntry
-							mode="grid"
-							{entry}
-							onOpenItem={(e) => openView(e, entry.kind === 'item' ? entry.pathLabel : undefined)}
-							onNavigateFolder={navigateFolder}
-							onEditItem={openEdit}
-							onDeleteItem={askDelete}
-							onRenameFolder={openRenameFolder}
-							onDeleteFolder={askDeleteFolder}
-						/>
-					{/each}
-				</div>
-			{/if}
-		</Card.Content>
-	</Card.Root>
+	<VaultToolbar
+		bind:search
+		bind:viewMode
+		{allTags}
+		{selectedTags}
+		{breadcrumb}
+		onNavigate={navigateFolder}
+		onNewFolder={openNewFolder}
+		resultCount={browsed.length}
+	/>
+
+	{#if loadError}
+		<Alert variant="destructive"><AlertDescription>{loadError}</AlertDescription></Alert>
+	{:else if loading}
+		<StatePanel kind="loading" />
+	{:else if browsed.length === 0}
+		{#if search.trim() !== ''}
+			<StatePanel
+				kind="empty"
+				title="Nessun risultato"
+				description="Nessuna voce corrisponde a questa ricerca."
+			/>
+		{:else if currentFolderId !== null}
+			<StatePanel kind="empty" title="Questa cartella è vuota" />
+		{:else}
+			<StatePanel
+				kind="empty"
+				title="Il vault è vuoto"
+				description={'Non hai ancora salvato nulla: usa «Nuovo elemento» qui sopra per cominciare.'}
+			/>
+		{/if}
+	{:else if viewMode === 'list'}
+		<Ticks padding="sm">
+			<ul class="flex flex-col">
+				{#each browsed as entry (entry.kind === 'folder' ? entry.node.id : entry.entry.item.id)}
+					<BrowseEntry
+						mode="list"
+						{entry}
+						onOpenItem={(e) => openView(e, entry.kind === 'item' ? entry.pathLabel : undefined)}
+						onNavigateFolder={navigateFolder}
+						onEditItem={openEdit}
+						onDeleteItem={askDelete}
+						onRenameFolder={openRenameFolder}
+						onDeleteFolder={askDeleteFolder}
+					/>
+				{/each}
+			</ul>
+		</Ticks>
+	{:else}
+		<div class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+			{#each browsed as entry (entry.kind === 'folder' ? entry.node.id : entry.entry.item.id)}
+				<BrowseEntry
+					mode="grid"
+					{entry}
+					onOpenItem={(e) => openView(e, entry.kind === 'item' ? entry.pathLabel : undefined)}
+					onNavigateFolder={navigateFolder}
+					onEditItem={openEdit}
+					onDeleteItem={askDelete}
+					onRenameFolder={openRenameFolder}
+					onDeleteFolder={askDeleteFolder}
+				/>
+			{/each}
+		</div>
+	{/if}
 </div>
 
 <ItemForm

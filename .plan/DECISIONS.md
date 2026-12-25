@@ -84,6 +84,7 @@
 **Decisione:** nessun font aggiuntivo, solo `system-ui, -apple-system, "Segoe UI Variable", "Segoe UI", Roboto, Helvetica, Arial, sans-serif`. Zero byte scaricati, zero rischio CSP, nessun FOUT/FOIT.
 **Alternative:** un font variabile self-hosted via Fontsource per i titoli — scartato: costa budget JS/peso senza necessità reale, l'eleganza richiesta si ottiene con spaziatura/contrasto/colore.
 **Conseguenze:** nessuna, resta rivedibile se in futuro si vuole un carattere di brand più marcato.
+**SUPERATA da D28 (2026-12-26):** il redesign con tema Vantage ha richiesto proprio quel "carattere di brand più marcato" che questa decisione lasciava aperto. Geologica è self-hosted in `web/static/fonts/`, non da CDN: il rischio CSP che D12 voleva evitare resta escluso.
 
 ## D13 — Niente componente `Form` di shadcn-svelte
 
@@ -287,3 +288,56 @@
 - **Restringimento deliberato di un rischio già accettato**: il backstop "chiunque può rifare il wrap per chi è rimasto senza chiave" (vedi VAULT_FORMAT.md) ora è ripetibile da qualunque **Amministratore**, non più da qualunque membro — va di pari passo con `getMemberPublicKey` diventato admin-only (è utile solo come precursore di un `putMemberKey` verso un altro, quindi non ha senso lasciarlo aperto a chi poi non potrebbe comunque completare l'operazione).
 
 **Conseguenze:** nuovo endpoint `PUT /api/vault/company/members/{userID}/role`. Nessun cambio all'involucro crittografico: il ruolo è autorizzazione server-side pura, mai un sostituto della precondizione "devi già avere la chiave per concederla" (vedi `docs/THREAT_MODEL.md`, non-garanzie). Test unitari con fake (stessa guardia ultimo-admin replicata lì, mutex esistente sufficiente) più un test di concorrenza reale contro Postgres per la race fra due admin che si retrocedono a vicenda.
+
+## D27 — Redesign completo del frontend con Hallmark, tema Vantage, solo scuro
+
+**Contesto:** l'interfaccia funzionava ma era shadcn-svelte di default: un'unica Card grigia ripetuta ovunque, titoli di pagina resi a 16px dentro `CardTitle`, gerarchia affidata interamente a `text-sm` + `text-muted-foreground`, larghezza del contenuto che saltava fra 512, 672 e 896 pixel fra una sezione e l'altra, accento arancione quasi invisibile. L'utente l'ha giudicata "troppo banale" e ha chiesto un redesign completo con la skill Hallmark e il tema Vantage.
+
+**Decisione:** redesign a profondità **full** (contenuto e cablaggio restano, sistema e composizione cambiano), tema Vantage per richiesta esplicita, dial `object/steel`. **Solo scuro**: Vantage è un tema a fondo blu-nero e una variante chiara andrebbe inventata, quindi spariscono `mode-watcher`, la classe `.dark`, `@custom-variant dark` e la Card "Tema" da Impostazioni. Il sistema bloccato è in `docs/DESIGN.md`.
+
+**Alternative scartate:**
+- *Tenere l'interruttore chiaro/scuro costruendo un "Vantage diurno"*: due palette da mantenere in accessibilità e la pagina pubblica `/s/[id]` che perde il carattere notturno, per una variante che il tema non definisce.
+- *Adottare Astryx* (valutato su richiesta dell'utente): scartato. Il suo CLI non è installato, la sua stessa guida dice di mantenere lo stack UI esistente se non c'è richiesta esplicita, e porta token/temi/componenti propri che confliggerebbero con la materia di Vantage. Hallmark fornisce invece una mappatura esatta dei suoi token su shadcn + Tailwind v4, che è già lo stack del progetto: l'integrazione è una traduzione di variabili CSS, non una migrazione. Sostituire la libreria su ~5500 righe di Svelte avrebbe messo a rischio i flussi crittografici e la suite Playwright per un guadagno nullo. Svelte 5.57 è già oltre il minimo richiesto da Astryx: la scelta è di opportunità, non di compatibilità.
+- *Hairline* (richiesto come supporto): non disponibile, non installato né presente in alcun marketplace registrato. Nessuna status line configurata.
+
+**Conseguenze:** perso l'interruttore di tema (unica funzione rimossa, messa a verbale nello stamp di `app.css` come richiede Hallmark); guadagnata la sparizione del flash del tema sbagliato al primo paint, che la CSP `script-src 'self'` senza nonce (D19) rendeva inevitabile. Il backend Go non è stato toccato. Floor di Hallmark da 23 FAIL a 0; link 7/7 e handler 69/70 conservati.
+
+## D28 — Geologica self-hosted, non da Google Fonts (supera D12)
+
+**Contesto:** il tema Vantage ha una voce tipografica precisa — grotesco tecnico, angoli affilati dall'asse `SHRP`, strumento di misura più che marchio. Senza di essa il redesign si sarebbe giocato solo su colore e composizione. D12 vietava però ogni font scaricato.
+
+**Decisione:** Geologica self-hosted in `web/static/fonts/`, due soli subset (latin e latin-ext: l'interfaccia è in italiano), licenza OFL-1.1 accanto ai file. I `.woff2` sono copiati dal pacchetto `@fontsource-variable/geologica` invece di dipenderne: quel pacchetto ne contiene quindici (cirillico, greco, vietnamita…), tutti inutili qui e tutti destinati a finire dentro il binario via `//go:embed`. L'asse `SHRP` è esposto solo da `shrp.css` del pacchetto, non dal file `wght`.
+
+**Conseguenze:** +52KB serviti da `'self'`, CSP invariata, nessuna richiesta a terzi (il rischio che D12 voleva evitare resta escluso). **Verificato in un browser reale** contro la build di produzione servita con esattamente la CSP di `internal/api.UICSP`: Geologica carica su tutte e sei le rotte, zero violazioni. Se il font cambia, va aggiornato anche il `theme-color` in `app.html`, che non può leggere una variabile CSS.
+
+## D29 — Il timeout di idle si legge dallo store, non si fotografa
+
+**Contesto:** bug segnalato dall'utente — il timeout di blocco automatico non si salvava quando la pagina veniva modificata e ricaricata. Regressione introdotta da `89fc047`, che ha spostato la lettura di `localStorage` dal costruttore di `vault-idle-prefs` a `loadForUser()`, chiamata da un `$effect` del layout radice. `impostazioni/+page.svelte:45` fotografava però ancora il valore all'inizializzazione del componente, cioè **prima** del flush degli effect: dopo un F5 il campo mostrava sempre il default di 30 minuti, e un salvataggio successivo riscriveva quel 30 sopra la scelta dell'utente. Su navigazione SPA il bug non si vedeva, da qui l'apparente intermittenza.
+
+**Decisione:** solo frontend, il backend non è coinvolto (non esiste alcuna preferenza lato server: `GET /api/me` restituisce `user_id`, `email`, `is_company_member`, `csrf_token`). Lo store espone `loaded`, che distingue "non ancora letto" da "davvero 30". Il campo di Impostazioni **segue** lo store (`$derived`) invece di fotografarlo, finché l'utente non ha scritto di suo; il modulo compare solo a preferenza caricata. Il `$effect` del layout dipende da un `$derived` sull'`user_id` invece che dall'intero oggetto `session.user`, così un `refresh()` non rilegge inutilmente `localStorage`.
+
+**Conseguenze:** tre test di regressione, incluso il percorso esatto del bug segnalato. La causa comune con `a176f39`/`89fc047` è che nessun test copriva la pagina Impostazioni: entrambi i commit erano verdi.
+
+## D30 — Tre bug di CSP e accessibilità trovati ricomponendo, non cercandoli
+
+**Contesto:** non fanno parte del redesign, sono emersi verificando le schermate nuove contro la CSP di produzione in un browser vero.
+
+**Decisione e conseguenze:**
+- `ui/sonner/sonner.svelte` passava i propri colori in un attributo `style=` inline, che `style-src 'self'` scarta in silenzio: in produzione i toast prendevano i colori predefiniti della libreria, non quelli del tema. Spostati in `app.css`, su `.toaster`.
+- `app.html` dichiarava `lang="en"` con un'interfaccia interamente in italiano: è la lingua con cui uno screen reader pronuncia ogni parola della pagina. Corretto in `lang="it"`, aggiunti `<title>`, description e `theme-color`. Il wrapper `<div style="display: contents">` è diventato una classe, per lo stesso motivo del punto sopra.
+- La pagina di errore non mostrava mai il codice di stato né il messaggio del server: un 404 e un 500 si leggevano identici, e `Pagina non trovata` (lanciato da `vault/aziendale/+layout.ts`) non arrivava a nessuno. Ora il codice è una misura accanto al motivo — il che fa anche passare `e2e/vault-aziendale-visibility.spec.ts:42`, **già rotto prima del redesign** (baseline verificata su `master`: 10 passati, 1 fallito).
+
+Resta una violazione di CSP a console che non è nostra: SvelteKit inietta la propria live-region `#svelte-announcer` con uno `style=` inline. Le stesse regole sono ora anche in `app.css`, così l'elemento resta nascosto comunque; l'attributo non si può togliere senza toccare SvelteKit.
+
+## D31 — Pagina `/informazioni` pubblica, e la porta blindata come secondo soggetto rilevato
+
+**Contesto:** richiesta dell'utente dopo il redesign: la mascotte rilevata anche sulla pagina di un segreto condiviso, una pagina che spieghi cosa fa il sito e perché esiste, e una porta blindata resa come la mascotte — nuvola di punti con il segnale lime, il tutto responsive.
+
+**Decisione:**
+- **Rotta `/informazioni`**, in italiano come tutte le altre (`/condividi`, `/impostazioni`), **senza guardia di sessione**: se servisse un accesso per leggere a cosa serve il prodotto, la pagina sarebbe inutile. È raggiungibile dalla navigazione autenticata, dalla barra anonima (dove è l'unica voce, perché è l'unica cosa che un visitatore può leggere), da `/login` e da `/s/[id]`.
+- **Niente numeri, citazioni o loghi**: tutto ciò che la pagina afferma è una proprietà verificabile del codice (`docs/ARCHITETTURA.md`, `docs/FORMAT.md`, `docs/THREAT_MODEL.md`), mai una promessa di marketing. Il gate 46a di Hallmark vieta le metriche inventate, e qui non ce n'è nessuna da inventare: il punto del prodotto è strutturale.
+- **`point-cloud.svelte` prende una prop `subject`** (`mascot` | `vault`) invece di diventare due componenti: cambia solo il generatore dei punti, mentre rotazione, sweep, pausa fuori schermo, `prefers-reduced-motion` e il rispetto della CSP restano un'implementazione sola.
+- **La porta blindata è generata, non campionata**: cerchi, raggi e bulloni sono geometria, e un PNG sarebbe lo stesso disegno più pesante e a risoluzione fissa. Ne consegue che `subject="vault"` non ha un fallback senza JavaScript, al contrario della mascotte che mostra il proprio PNG.
+- **Solo il mozzo del volantino è "trovato"**: un volantino intero acceso di lime misurava circa 1700 pixel, cioè un riempimento, e il tema ne ammette uno non più grande di una pillola. Ristretto al mozzo (circa 500 pixel), il segnale indica il punto che apre la porta invece di colorare la porta.
+
+**Conseguenze:** `/s/[id]` perde il profilo di sezione in favore della mascotte rilevata, la stessa di `/login`: chi apre un link condiviso spesso non ha mai visto Vaulty, e quella è la prima e unica pagina in cui lo incontra. Verificato a 360px e a 1280px: nessuno scroll orizzontale su nessuna delle due pagine, le nuvole si rimpiccioliscono e restano sopra il testo invece di sparire. Playwright 11/11, Floor di Hallmark ancora 0 FAIL.

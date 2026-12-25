@@ -1,0 +1,44 @@
+/* Geologica, self-hosted. Supera D12 (.plan/DECISIONS.md), che vietava ogni font scaricato:
+   il tema Vantage ha una voce tipografica precisa — grotesco tecnico, angoli affilati
+   dall'asse SHRP, strumento di misura più che marchio — e senza di essa il redesign si
+   giocherebbe solo sul colore.
+   
+   Il rischio che D12 voleva evitare era la CSP (`font-src 'self'`, vedi
+   internal/api/middleware.go) e la richiesta a terzi: entrambi restano esclusi, perché i due
+   .woff2 stanno in web/static/ e vengono serviti dallo stesso binario Go, mai da Google.
+   
+   Due soli subset, latin e latin-ext: l'interfaccia è in italiano. Il pacchetto npm
+   @fontsource-variable/geologica ne contiene quindici (cirillico, greco, vietnamita…), tutti
+   inutili qui e tutti destinati a finire dentro il binario via //go:embed — per questo i file
+   sono copiati in static/ invece di dipendere dal pacchetto. Licenza OFL-1.1 in
+   static/fonts/LICENSE-geologica.txt. L'asse SHRP è quello esposto da shrp.css del pacchetto
+   (il file `wght` da solo non ce l'ha). */
+@font-face {
+  font-family: "Geologica";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("/fonts/geologica-latin-shrp-normal.woff2")
+    format("woff2-variations");
+  unicode-range:
+    U+D, U+20-7E, U+A0-FF, U+131, U+152-153, U+2BC, U+2C6, U+2DA, U+2DC,
+    U+300-301, U+303-304, U+308-309, U+323, U+2013-2014, U+2018-201A,
+    U+201C-201E, U+2022, U+2026, U+2032-2033, U+2039-203A, U+2044, U+20AC,
+    U+2122, U+2191, U+2193, U+2212, U+2215;
+}
+
+@font-face {
+  font-family: "Geologica";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("/fonts/geologica-latin-ext-shrp-normal.woff2")
+    format("woff2-variations");
+  unicode-range:
+    U+D, U+20, U+A0, U+100-130, U+132-148, U+14A-151, U+154-17E, U+18F, U+192,
+    U+1A0-1A1, U+1AF-1B0, U+1C4-1CE, U+1E6-1E7, U+1EA-1EB, U+1FA-21B, U+22A-22D,
+    U+230-233, U+237, U+259, U+2B9-2BA, U+2BC, U+2C7, U+2DD, U+300-301,
+    U+303-304, U+308-309, U+323, U+1E80-1E85, U+1E9E, U+1EF2-1EF9, U+2020,
+    U+20A1, U+20A3-20A4, U+20A6-20A7, U+20A9, U+20AB, U+20AD-20AE, U+20B1-20B2,
+    U+20B4-20B5, U+20B8-20BA, U+20BC-20BD;
+}

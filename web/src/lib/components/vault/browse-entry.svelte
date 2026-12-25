@@ -30,6 +30,21 @@
 		return FileTextIcon;
 	}
 
+	// Data dell'ultima modifica, in cifre tabulari e in formato italiano. Il dato esiste
+	// nell'API da sempre (VaultItem.updatedAt) e non è mai stato mostrato: in un registro di
+	// elementi cifrati "quando l'ho toccato l'ultima volta" è spesso l'unico appiglio per
+	// riconoscere la voce giusta fra dieci password dello stesso servizio.
+	const formatoData = new Intl.DateTimeFormat('it-IT', {
+		day: '2-digit',
+		month: '2-digit',
+		year: 'numeric'
+	});
+
+	function dataBreve(iso: string): string {
+		const d = new Date(iso);
+		return Number.isNaN(d.getTime()) ? '' : formatoData.format(d);
+	}
+
 	interface Props {
 		mode: 'list' | 'grid';
 		entry: BrowseEntry;
@@ -63,8 +78,14 @@
 	}: Props = $props();
 </script>
 
+<!-- La riga di un REGISTRO, non di un elenco: le colonne sono allineate fra una riga e
+     l'altra (griglia, non flex), così titolo, tag e data si leggono incolonnati scorrendo
+     con l'occhio. La data dell'ultima modifica è in cifre tabulari — è la "voce misurata"
+     del tema, ed è anche il motivo per cui le colonne restano dritte. -->
 {#if mode === 'list'}
-	<li class="group flex items-center gap-3 py-3">
+	<li
+		class="group border-border grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 border-b py-3 last:border-b-0 sm:grid-cols-[auto_minmax(0,1fr)_auto_auto]"
+	>
 		{#if entry.kind === 'folder'}
 			<FolderIcon class="text-muted-foreground size-4 shrink-0" />
 			<button
@@ -75,6 +96,9 @@
 				{entry.node.name}
 				<span class="text-muted-foreground">({entry.itemCount})</span>
 			</button>
+			<span class="num text-muted-foreground hidden text-sm sm:inline">
+				{entry.itemCount}<span class="u">&thinsp;{entry.itemCount === 1 ? 'voce' : 'voci'}</span>
+			</span>
 			{#if canEdit || canDelete}
 				<div class="flex shrink-0 gap-1 sm:opacity-0 sm:transition-opacity sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
 					{#if canEdit}
@@ -90,6 +114,8 @@
 						</Button>
 					{/if}
 				</div>
+			{:else}
+				<span></span>
 			{/if}
 		{:else}
 			{@const Icon = iconFor(entry.entry.type)}
@@ -105,13 +131,16 @@
 					<span class="text-muted-foreground block text-xs">{entry.pathLabel}</span>
 				{/if}
 				{#if entry.entry.tags.length > 0}
-					<span class="mt-0.5 flex flex-wrap gap-1">
+					<span class="mt-1 flex flex-wrap gap-1">
 						{#each entry.entry.tags as tag (tag)}
-							<Badge variant="secondary">{tag}</Badge>
+							<Badge variant="outline">{tag}</Badge>
 						{/each}
 					</span>
 				{/if}
 			</button>
+			<span class="num text-muted-foreground hidden text-sm whitespace-nowrap sm:inline">
+				{dataBreve(entry.entry.item.updatedAt)}
+			</span>
 			{#if canEdit || canDelete}
 				<div class="flex shrink-0 gap-1">
 					{#if canEdit}
@@ -127,11 +156,13 @@
 						</Button>
 					{/if}
 				</div>
+			{:else}
+				<span></span>
 			{/if}
 		{/if}
 	</li>
 {:else if entry.kind === 'folder'}
-	<div class="group relative flex flex-col items-center gap-2 rounded-md border p-4 text-center">
+	<div class="ticks group relative flex flex-col items-center gap-2 rounded-card p-4 text-center">
 		<!--
 			Riga azioni PRIMA del pulsante principale, non più sovrapposta ad esso: su schermo
 			stretto (card di griglia strette, 2 colonne) un overlay sempre visibile a 36px
@@ -164,12 +195,12 @@
 		>
 			<FolderIcon class="text-muted-foreground size-10" />
 			<span class="w-full truncate text-sm">{entry.node.name}</span>
-			<span class="text-muted-foreground text-xs">{entry.itemCount} elementi</span>
+			<span class="num text-muted-foreground text-xs">{entry.itemCount}<span class="u">&thinsp;elementi</span></span>
 		</button>
 	</div>
 {:else}
 	{@const Icon = iconFor(entry.entry.type)}
-	<div class="group relative flex flex-col items-center gap-2 rounded-md border p-4 text-center">
+	<div class="ticks group relative flex flex-col items-center gap-2 rounded-card p-4 text-center">
 		{#if canEdit || canDelete}
 			<div class="flex w-full justify-end gap-1 sm:absolute sm:right-1.5 sm:top-1.5 sm:w-auto sm:opacity-0 sm:transition-opacity sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
 				{#if canEdit}
@@ -197,7 +228,7 @@
 			{#if entry.entry.tags.length > 0}
 				<span class="flex flex-wrap justify-center gap-1">
 					{#each entry.entry.tags.slice(0, 2) as tag (tag)}
-						<Badge variant="secondary">{tag}</Badge>
+						<Badge variant="outline">{tag}</Badge>
 					{/each}
 				</span>
 			{/if}
