@@ -1,12 +1,29 @@
 <!doctype html>
-<html lang="en">
+<!-- lang="it": l'interfaccia è interamente in italiano, ma il documento si dichiarava
+     inglese. Non è un dettaglio cosmetico — è la lingua con cui uno screen reader pronuncia
+     ogni parola della pagina, e con "en" leggeva l'italiano con la fonetica sbagliata. -->
+<html lang="it">
 	<head>
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<meta name="text-scale" content="scale" />
+		<title>Vaulty</title>
+		<meta
+			name="description"
+			content="Vault zero-knowledge self-hosted: link a lettura unica, vault personale e aziendale, cifrati sempre e solo nel browser."
+		/>
+		<!-- Il valore di --color-paper (web/src/tokens.css). Un meta non è un foglio di stile e
+		     non può leggere una variabile CSS: se il fondo del tema cambia, va cambiato anche
+		     qui. Serve a far tingere del colore giusto la barra del browser su mobile, invece
+		     del bianco di sistema attorno a una pagina blu-nera. -->
+		<meta name="theme-color" content="oklch(13.5% 0.012 235)" />
 		%sveltekit.head%
 	</head>
 	<body data-sveltekit-preload-data="hover">
-		<div style="display: contents">%sveltekit.body%</div>
+		<!-- `class` e non `style="display: contents"`: la CSP di produzione è `style-src 'self'`
+		     senza 'unsafe-inline' (internal/api/middleware.go), quindi quell'attributo inline
+		     veniva scartato e questo wrapper diventava un box a blocchi invece di sparire dal
+		     flusso del layout. La classe è in web/src/app.css. -->
+		<div class="sk-contents">%sveltekit.body%</div>
 	</body>
 </html>

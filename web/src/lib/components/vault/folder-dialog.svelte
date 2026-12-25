@@ -93,7 +93,7 @@
 						value={parentId ?? ''}
 						onchange={onParentChange}
 						disabled={busy}
-						class="border-input focus-visible:ring-ring/50 h-11 sm:h-9 w-full appearance-none rounded-md border bg-background px-3 pr-8 text-sm outline-none focus-visible:ring-3 disabled:opacity-50"
+						class="border-input focus-visible:ring-ring/50 h-11 sm:h-9 w-full appearance-none rounded-card border bg-card px-3 pr-8 text-sm outline-none focus-visible:ring-3 disabled:opacity-50"
 					>
 						{#each parentOptions as option (option.id ?? 'root')}
 							<option value={option.id ?? ''}>{option.label}</option>

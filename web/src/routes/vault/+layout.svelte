@@ -20,7 +20,8 @@
 	import { vaultKeys } from '#lib/state/vault-keys.svelte.ts';
 	import { getIdentity, putIdentity } from '#lib/api/identity.ts';
 	import { getPersonalKey, getPersonalVaultStatus, putPersonalKey } from '#lib/api/vault-personal.ts';
-	import * as Card from '#lib/components/ui/card/index.ts';
+	import Ticks from '#lib/components/vantage/ticks.svelte';
+	import LiveDot from '#lib/components/vantage/live-dot.svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Input } from '#lib/components/ui/input/index.ts';
 	import { Label } from '#lib/components/ui/label/index.ts';
@@ -177,112 +178,121 @@
 {#if vaultKeys.isUnlocked}
 	{@render children()}
 {:else}
-	<div class="flex min-h-[70vh] items-center justify-center p-4">
-		<Card.Root class="w-full max-w-sm">
+	<!-- Il gate della passphrase: l'unico punto dell'app in cui il vault passa da bloccato a
+	     sbloccato. Il tema dice che il lime marca ciò che è vivo, quindi qui il lime sta solo
+	     sull'azione che sblocca — e l'indicatore in alto dice, senza colore da solo, da che
+	     parte della soglia si è.
+
+	     Niente nuvola di punti dietro il modulo: è un divieto esplicito di Vantage, e qui
+	     servirebbe solo a distrarre da tre campi password. -->
+	<div class="flex min-h-[62vh] items-center justify-center">
+		<Ticks padding="lg" class="w-full max-w-md">
 			{#if phase === 'loading'}
-				<Card.Content class="flex flex-col items-center gap-3 py-6 text-center">
+				<div class="flex flex-col items-center gap-3 py-6 text-center" role="status">
 					<LoaderCircleIcon class="text-muted-foreground size-6 animate-spin" />
 					<p class="text-muted-foreground text-sm">Verifica della tua identità in corso…</p>
-				</Card.Content>
+				</div>
 			{:else if phase === 'error'}
-				<Card.Header>
-					<Card.Title>Qualcosa non ha funzionato</Card.Title>
-				</Card.Header>
-				<Card.Content class="flex flex-col gap-4">
+				<div class="flex flex-col gap-5">
+					<h1 class="text-section">Qualcosa non ha funzionato</h1>
 					{#if errorMsg}
 						<Alert variant="destructive"><AlertDescription>{errorMsg}</AlertDescription></Alert>
 					{/if}
-					<Button onclick={checkIdentity}>Riprova</Button>
-				</Card.Content>
+					<div><Button onclick={checkIdentity}>Riprova</Button></div>
+				</div>
 			{:else if phase === 'create'}
-				<Card.Header>
-					<Card.Title>Crea la tua chiave di sblocco</Card.Title>
-					<Card.Description>
-						È la prima volta che apri il vault: scegli una passphrase che userai ogni
-						volta per sbloccarlo su questo o altri dispositivi. Nessuno, nemmeno chi
-						gestisce il server, può recuperarla per te se la perdi.
-					</Card.Description>
-				</Card.Header>
 				<form
-					class="contents"
+					class="flex flex-col gap-5"
 					onsubmit={(e) => {
 						e.preventDefault();
 						submitCreate();
 					}}
 				>
-					<Card.Content class="flex flex-col gap-4">
-						<div class="flex flex-col gap-1.5">
-							<Label for="new-passphrase">Passphrase</Label>
-							<Input
-								id="new-passphrase"
-								type="password"
-								autocomplete="new-password"
-								bind:value={newPassphrase}
-								disabled={busy}
-								placeholder="Almeno {MIN_PASSPHRASE_LENGTH} caratteri"
-							/>
-						</div>
-						<div class="flex flex-col gap-1.5">
-							<Label for="new-passphrase-confirm">Conferma passphrase</Label>
-							<Input
-								id="new-passphrase-confirm"
-								type="password"
-								autocomplete="new-password"
-								bind:value={newPassphraseConfirm}
-								disabled={busy}
-							/>
-						</div>
-						{#if errorMsg}
-							<Alert variant="destructive"><AlertDescription>{errorMsg}</AlertDescription></Alert>
+					<div class="flex flex-col gap-2">
+						<span class="text-muted-foreground flex items-center gap-2 text-sm">
+							<LiveDot on={false} label="Stato del vault:" />
+							nessuna chiave ancora
+						</span>
+						<h1 class="text-section">Crea la tua chiave di sblocco</h1>
+						<p class="text-muted-foreground text-sm">
+							È la prima volta che apri il vault: scegli una passphrase che userai ogni volta
+							per sbloccarlo su questo o altri dispositivi. Nessuno, nemmeno chi gestisce il
+							server, può recuperarla per te se la perdi.
+						</p>
+					</div>
+
+					<div class="flex flex-col gap-1.5">
+						<Label for="new-passphrase">Passphrase</Label>
+						<Input
+							id="new-passphrase"
+							type="password"
+							autocomplete="new-password"
+							bind:value={newPassphrase}
+							disabled={busy}
+							placeholder="Almeno {MIN_PASSPHRASE_LENGTH} caratteri"
+						/>
+					</div>
+					<div class="flex flex-col gap-1.5">
+						<Label for="new-passphrase-confirm">Conferma passphrase</Label>
+						<Input
+							id="new-passphrase-confirm"
+							type="password"
+							autocomplete="new-password"
+							bind:value={newPassphraseConfirm}
+							disabled={busy}
+						/>
+					</div>
+					{#if errorMsg}
+						<Alert variant="destructive"><AlertDescription>{errorMsg}</AlertDescription></Alert>
+					{/if}
+					<Button type="submit" class="w-full" disabled={busy}>
+						{#if busy}
+							<LoaderCircleIcon class="animate-spin" />
 						{/if}
-					</Card.Content>
-					<Card.Footer class="flex-col gap-2">
-						<Button type="submit" class="w-full" disabled={busy}>
-							{#if busy}
-								<LoaderCircleIcon class="animate-spin" />
-							{/if}
-							Crea e sblocca il vault
-						</Button>
-					</Card.Footer>
+						Crea e sblocca il vault
+					</Button>
 				</form>
 			{:else}
-				<Card.Header>
-					<Card.Title>Sblocca il tuo vault</Card.Title>
-					<Card.Description>Inserisci la tua passphrase per continuare.</Card.Description>
-				</Card.Header>
 				<form
-					class="contents"
+					class="flex flex-col gap-5"
 					onsubmit={(e) => {
 						e.preventDefault();
 						submitUnlock();
 					}}
 				>
-					<Card.Content class="flex flex-col gap-4">
-						<div class="flex flex-col gap-1.5">
-							<Label for="unlock-passphrase">Passphrase</Label>
-							<Input
-								id="unlock-passphrase"
-								type="password"
-								autocomplete="current-password"
-								autofocus
-								bind:value={unlockPassphrase}
-								disabled={busy}
-							/>
-						</div>
-						{#if errorMsg}
-							<Alert variant="destructive"><AlertDescription>{errorMsg}</AlertDescription></Alert>
+					<div class="flex flex-col gap-2">
+						<span class="text-muted-foreground flex items-center gap-2 text-sm">
+							<LiveDot on={false} label="Stato del vault:" />
+							bloccato
+						</span>
+						<h1 class="text-section">Sblocca il tuo vault</h1>
+						<p class="text-muted-foreground text-sm">
+							Inserisci la tua passphrase per continuare.
+						</p>
+					</div>
+
+					<div class="flex flex-col gap-1.5">
+						<Label for="unlock-passphrase">Passphrase</Label>
+						<Input
+							id="unlock-passphrase"
+							type="password"
+							autocomplete="current-password"
+							autofocus
+							bind:value={unlockPassphrase}
+							disabled={busy}
+						/>
+					</div>
+					{#if errorMsg}
+						<Alert variant="destructive"><AlertDescription>{errorMsg}</AlertDescription></Alert>
+					{/if}
+					<Button type="submit" class="w-full" disabled={busy}>
+						{#if busy}
+							<LoaderCircleIcon class="animate-spin" />
 						{/if}
-					</Card.Content>
-					<Card.Footer class="flex-col gap-2">
-						<Button type="submit" class="w-full" disabled={busy}>
-							{#if busy}
-								<LoaderCircleIcon class="animate-spin" />
-							{/if}
-							Sblocca
-						</Button>
-					</Card.Footer>
+						Sblocca
+					</Button>
 				</form>
 			{/if}
-		</Card.Root>
+		</Ticks>
 	</div>
 {/if}

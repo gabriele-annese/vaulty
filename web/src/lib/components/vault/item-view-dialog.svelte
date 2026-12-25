@@ -91,7 +91,7 @@
 			</div>
 		{:else if content.t === 'text'}
 			<div class="flex flex-col gap-2">
-				<pre class="bg-muted max-h-96 overflow-auto rounded-md p-3 text-sm whitespace-pre-wrap">{content.d}</pre>
+				<pre class="bg-card border-border rounded-card max-h-96 overflow-auto border p-3 font-mono text-sm whitespace-pre-wrap">{content.d}</pre>
 				<Button
 					type="button"
 					variant="outline"
@@ -120,7 +120,7 @@
 					<div class="flex flex-col gap-1.5">
 						<Label>Nome utente</Label>
 						<div class="flex gap-2">
-							<p class="bg-muted flex-1 truncate rounded-md px-3 py-1.5 text-sm">{content.username}</p>
+							<p class="bg-card border-border rounded-card flex-1 truncate border px-3 py-1.5 text-sm">{content.username}</p>
 							<Button
 								type="button"
 								variant="outline"
@@ -142,7 +142,7 @@
 					<div class="flex flex-col gap-1.5">
 						<Label>Password</Label>
 						<div class="flex gap-2">
-							<p class="bg-muted flex-1 truncate rounded-md px-3 py-1.5 font-mono text-sm">
+							<p class="bg-card border-border rounded-card flex-1 truncate border px-3 py-1.5 font-mono text-sm">
 								{showPassword ? content.password : '•'.repeat(Math.max(8, content.password.length))}
 							</p>
 							<Button
@@ -183,7 +183,7 @@
 								href={content.url}
 								target="_blank"
 								rel="noopener noreferrer"
-								class="bg-muted text-primary flex flex-1 items-center gap-1.5 truncate rounded-md px-3 py-1.5 text-sm underline-offset-4 hover:underline"
+								class="bg-card border-border text-primary rounded-card flex flex-1 items-center gap-1.5 truncate border px-3 py-1.5 text-sm underline-offset-4 hover:underline"
 							>
 								<ExternalLinkIcon class="size-3.5 shrink-0" />
 								<span class="truncate">{content.url}</span>

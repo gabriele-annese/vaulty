@@ -52,7 +52,6 @@
 		type CompanyMember,
 		type CompanyMemberRole
 	} from '#lib/api/vault-company.ts';
-	import * as Card from '#lib/components/ui/card/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Alert, AlertTitle, AlertDescription } from '#lib/components/ui/alert/index.ts';
 	import { Badge } from '#lib/components/ui/badge/index.ts';
@@ -61,10 +60,13 @@
 	import ConfirmDialog from '#lib/components/vault/confirm-dialog.svelte';
 	import ItemViewDialog from '#lib/components/vault/item-view-dialog.svelte';
 	import VaultToolbar from '#lib/components/vault/vault-toolbar.svelte';
+	import Ticks from '#lib/components/vantage/ticks.svelte';
+	import StatePanel from '#lib/components/vantage/state-panel.svelte';
+	import LiveDot from '#lib/components/vantage/live-dot.svelte';
+	import Measure from '#lib/components/vantage/measure.svelte';
 	import FolderDialog, { type ParentOption } from '#lib/components/vault/folder-dialog.svelte';
 	import BrowseEntry from '#lib/components/vault/browse-entry.svelte';
 	import SegmentedControl from '#lib/components/segmented-control.svelte';
-	import Mascot from '#lib/components/mascot.svelte';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
 
@@ -862,12 +864,12 @@
 	const elementiMigrati = $derived(Math.max(0, elementiPendentiTotaleIniziale - elementiPendenti.length));
 </script>
 
-<div class="mx-auto flex max-w-2xl flex-col gap-4 p-4">
+<!-- Contenitore annidato rimosso (era max-w-2xl + p-4 dentro il contenitore del layout):
+     vale la ricetta unica di routes/+layout.svelte, come su ogni altra schermata. Lo script
+     di questa pagina (righe 1-863) non è stato toccato: qui cambia solo la composizione. -->
+<div class="flex flex-col gap-6">
 	{#if inizializzazione}
-		<div class="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground">
-			<LoaderCircleIcon class="size-4 animate-spin" />
-			Verifica del tuo accesso in corso…
-		</div>
+		<StatePanel kind="loading" title="Verifica del tuo accesso in corso…" />
 	{:else if erroreInizializzazione}
 		<Alert variant="destructive">
 			<AlertTitle>Non è stato possibile aprire il vault aziendale</AlertTitle>
@@ -875,38 +877,47 @@
 		</Alert>
 	{:else if vaultKeys.companyVaultKey === null}
 		{#if vaultDaAttivare}
-			<Card.Root>
-				<Card.Header>
-					<Card.Title>Attiva il vault aziendale</Card.Title>
-					<Card.Description>
+			<Ticks padding="lg" class="flex max-w-xl flex-col gap-5">
+				<div class="flex flex-col gap-2">
+					<span class="text-muted-foreground flex items-center gap-2 text-sm">
+						<LiveDot on={false} label="Stato del vault aziendale:" />
+						non ancora attivo
+					</span>
+					<h1 class="text-section">Attiva il vault aziendale</h1>
+					<p class="text-muted-foreground text-sm">
 						Nessun collega ha ancora attivato il vault aziendale. Puoi farlo tu ora:
 						diventerai il primo membro abilitato, e potrai poi abilitare i tuoi colleghi
-						dalla sezione "Membri" qui sotto.
-					</Card.Description>
-				</Card.Header>
-				<Card.Footer>
+						dalla sezione «Membri».
+					</p>
+				</div>
+				<div>
 					<Button onclick={attivaVault} disabled={attivazioneInCorso}>
 						{#if attivazioneInCorso}
 							<LoaderCircleIcon class="animate-spin" />
 						{/if}
 						Attiva il vault aziendale
 					</Button>
-				</Card.Footer>
-			</Card.Root>
+				</div>
+			</Ticks>
 		{:else}
-			<Card.Root>
-				<Card.Header>
-					<Card.Title>In attesa di accesso</Card.Title>
-					<Card.Description>
-						Il tuo accesso al vault aziendale è stato approvato, ma nessun collega ha
-						ancora completato la tua abilitazione. Chiedi a un collega con accesso di
-						aprire questa pagina: vedrà il tuo nome tra i membri in attesa, nella sezione
-						"Membri".
-					</Card.Description>
-				</Card.Header>
-			</Card.Root>
+			<Ticks padding="lg" class="flex max-w-xl flex-col gap-2">
+				<span class="text-muted-foreground flex items-center gap-2 text-sm">
+					<LiveDot on={false} label="Stato del tuo accesso:" />
+					in attesa
+				</span>
+				<h1 class="text-section">In attesa di accesso</h1>
+				<p class="text-muted-foreground text-sm">
+					Il tuo accesso al vault aziendale è stato approvato, ma nessun collega ha ancora
+					completato la tua abilitazione. Chiedi a un collega con accesso di aprire questa
+					pagina: vedrà il tuo nome tra i membri in attesa, nella sezione «Membri».
+				</p>
+			</Ticks>
 		{/if}
 	{:else}
+		<div class="flex flex-col gap-1.5">
+			<h1>Vault aziendale</h1>
+		</div>
+
 		<Tabs.Root value="elementi">
 			<Tabs.List>
 				<Tabs.Trigger value="elementi">Elementi</Tabs.Trigger>
@@ -914,58 +925,56 @@
 				<Tabs.Trigger value="rinnovo">Rinnovo della chiave</Tabs.Trigger>
 			</Tabs.List>
 
-			<Tabs.Content value="elementi">
-				<Card.Root>
-					<Card.Header>
-						<Card.Title>Elementi del vault aziendale</Card.Title>
-						<Card.Description>
-							Visibili a tutti i colleghi abilitati nel vault aziendale.
-						</Card.Description>
-						{#if canWrite}
-							<Card.Action>
-								<Button size="sm" onclick={openCreate}>
-									<PlusIcon />
-									Nuovo elemento
-								</Button>
-							</Card.Action>
-						{/if}
-					</Card.Header>
-					<Card.Content class="flex flex-col gap-4">
-						<VaultToolbar
-							bind:search
-							bind:viewMode
-							{allTags}
-							{selectedTags}
-							{breadcrumb}
-							onNavigate={navigateFolder}
-							onNewFolder={openNewFolder}
-							canCreateFolder={canWrite}
-						/>
+			<Tabs.Content value="elementi" class="flex flex-col gap-6 pt-6">
+				<div class="flex flex-wrap items-end justify-between gap-4">
+					<p class="text-muted-foreground text-sm">
+						Visibili a tutti i colleghi abilitati nel vault aziendale.
+					</p>
+					{#if canWrite}
+						<Button onclick={openCreate}>
+							<PlusIcon />
+							Nuovo elemento
+						</Button>
+					{/if}
+				</div>
 
-						{#if loadError}
-							<Alert variant="destructive"><AlertDescription>{loadError}</AlertDescription></Alert>
-						{:else if loading}
-							<div class="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground">
-								<LoaderCircleIcon class="size-4 animate-spin" />
-								Caricamento in corso…
-							</div>
-						{:else if browsed.length === 0}
-							{#if search.trim() !== ''}
-								<p class="text-muted-foreground py-8 text-center text-sm">
-									Nessun risultato per questa ricerca.
-								</p>
-							{:else if currentFolderId !== null}
-								<p class="text-muted-foreground py-8 text-center text-sm">Questa cartella è vuota.</p>
-							{:else}
-								<div class="flex flex-col items-center gap-2 py-8">
-									<Mascot variant="bust" mood="muted" class="h-16 w-auto" />
-									<p class="text-muted-foreground text-center text-sm">
-										Non c'è ancora nulla di condiviso. Usa "Nuovo elemento" per iniziare.
-									</p>
-								</div>
-							{/if}
-						{:else if viewMode === 'list'}
-							<ul class="flex flex-col divide-y divide-border">
+				<VaultToolbar
+					bind:search
+					bind:viewMode
+					{allTags}
+					{selectedTags}
+					{breadcrumb}
+					onNavigate={navigateFolder}
+					onNewFolder={openNewFolder}
+					canCreateFolder={canWrite}
+					resultCount={browsed.length}
+				/>
+
+				{#if loadError}
+					<Alert variant="destructive"><AlertDescription>{loadError}</AlertDescription></Alert>
+				{:else if loading}
+					<StatePanel kind="loading" />
+				{:else if browsed.length === 0}
+					{#if search.trim() !== ''}
+						<StatePanel
+							kind="empty"
+							title="Nessun risultato"
+							description="Nessuna voce corrisponde a questa ricerca."
+						/>
+					{:else if currentFolderId !== null}
+						<StatePanel kind="empty" title="Questa cartella è vuota" />
+					{:else}
+						<StatePanel
+							kind="empty"
+							title="Non c'è ancora nulla di condiviso"
+							description={canWrite
+								? 'Il vault aziendale è attivo ma vuoto: usa «Nuovo elemento» qui sopra per aggiungere la prima voce.'
+								: 'Il vault aziendale è attivo ma vuoto. Il tuo ruolo è di sola lettura.'}
+						/>
+					{/if}
+				{:else if viewMode === 'list'}
+					<Ticks padding="sm">
+						<ul class="flex flex-col">
 								{#each browsed as entry (entry.kind === 'folder' ? entry.node.id : entry.entry.item.id)}
 									<BrowseEntry
 										mode="list"
@@ -981,8 +990,9 @@
 									/>
 								{/each}
 							</ul>
-						{:else}
-							<div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
+					</Ticks>
+				{:else}
+					<div class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
 								{#each browsed as entry (entry.kind === 'folder' ? entry.node.id : entry.entry.item.id)}
 									<BrowseEntry
 										mode="grid"
@@ -997,30 +1007,21 @@
 										canDelete={canWrite}
 									/>
 								{/each}
-							</div>
-						{/if}
-					</Card.Content>
-				</Card.Root>
+					</div>
+				{/if}
 			</Tabs.Content>
 
-			<Tabs.Content value="membri">
-				<Card.Root>
-					<Card.Header>
-						<Card.Title>Membri</Card.Title>
-						<Card.Description>
-							I membri aziendali e il loro stato di accesso crittografico al vault.
-						</Card.Description>
-					</Card.Header>
-					<Card.Content>
-						{#if membriErrore}
-							<Alert variant="destructive"><AlertDescription>{membriErrore}</AlertDescription></Alert>
-						{:else if membriCaricamento}
-							<div class="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground">
-								<LoaderCircleIcon class="size-4 animate-spin" />
-								Caricamento…
-							</div>
-						{:else}
-							<ul class="flex flex-col divide-y divide-border">
+			<Tabs.Content value="membri" class="flex flex-col gap-6 pt-6">
+				<p class="text-muted-foreground text-sm">
+					I membri aziendali e il loro stato di accesso crittografico al vault.
+				</p>
+				{#if membriErrore}
+					<Alert variant="destructive"><AlertDescription>{membriErrore}</AlertDescription></Alert>
+				{:else if membriCaricamento}
+					<StatePanel kind="loading" />
+				{:else}
+					<Ticks padding="sm">
+						<ul class="divide-border flex flex-col divide-y">
 								{#each membri as membro (membro.userId)}
 									{@const isSelf = membro.userId === session.user?.user_id}
 									<li class="flex flex-col gap-1.5 py-3">
@@ -1074,26 +1075,25 @@
 											{/if}
 										{/if}
 									</li>
-								{/each}
-							</ul>
-						{/if}
-					</Card.Content>
-				</Card.Root>
+							{/each}
+						</ul>
+					</Ticks>
+				{/if}
 			</Tabs.Content>
 
-			<Tabs.Content value="rinnovo">
+			<Tabs.Content value="rinnovo" class="pt-6">
 				<div class="flex flex-col gap-4">
-					<Card.Root>
-						<Card.Header>
-							<Card.Title>Rinnovo della chiave del vault aziendale</Card.Title>
-							<Card.Description>
+					<Ticks padding="lg" class="flex flex-col gap-5">
+						<div class="flex flex-col gap-2">
+							<h2 class="text-title">Rinnovo della chiave del vault aziendale</h2>
+							<p class="text-muted-foreground text-sm">
 								Usalo dopo aver rimosso un collega dal gruppo aziendale, per impedirgli di
 								leggere i contenuti aggiunti in futuro. Lo stesso pulsante serve anche per
 								riprendere un rinnovo già avviato da un collega: può essere completato da
 								chiunque abbia accesso, in qualunque momento, senza bisogno di coordinarsi.
-							</Card.Description>
-						</Card.Header>
-						<Card.Footer class="flex-col items-start gap-2">
+							</p>
+						</div>
+						<div class="flex flex-col items-start gap-2">
 							<Button
 								onclick={avviaORiprendiRinnovo}
 								disabled={rotazioneCaricamento || (!rotazioneAttiva && !canManage)}
@@ -1108,8 +1108,8 @@
 									Solo un amministratore può avviare un nuovo rinnovo della chiave.
 								</p>
 							{/if}
-						</Card.Footer>
-					</Card.Root>
+						</div>
+					</Ticks>
 
 					{#if rotazioneErrore}
 						<Alert variant="destructive"><AlertDescription>{rotazioneErrore}</AlertDescription></Alert>
@@ -1122,21 +1122,21 @@
 								<AlertDescription>
 									Un collega ha avviato il rinnovo, ma nessuno ti ha ancora abilitato alla
 									nuova chiave. Chiedi a un collega già abilitato di aprire questa pagina e
-									abilitarti dalla sezione "Membri" qui sopra, poi torna qui e aggiorna lo
+									abilitarti dalla sezione «Membri» qui sopra, poi torna qui e aggiorna lo
 									stato.
 								</AlertDescription>
 							</Alert>
 						{/if}
 
-						<Card.Root>
-							<Card.Header>
-								<Card.Title>Membri da ri-abilitare</Card.Title>
-								<Card.Description>
+						<Ticks class="flex flex-col gap-4">
+							<div class="flex flex-col gap-1.5">
+								<h2 class="text-title">Membri da ri-abilitare</h2>
+								<p class="text-muted-foreground text-sm">
 									Chi non ha ancora accesso alla chiave rinnovata. Puoi abilitarli da qui o
-									dalla sezione "Membri".
-								</Card.Description>
-							</Card.Header>
-							<Card.Content>
+									dalla sezione «Membri».
+								</p>
+							</div>
+							<div>
 								{#if membriInAttesa.length === 0}
 									<p class="text-muted-foreground text-sm">
 										Tutti i membri hanno già accesso alla chiave attuale.
@@ -1195,22 +1195,29 @@
 										{/each}
 									</ul>
 								{/if}
-							</Card.Content>
-						</Card.Root>
+							</div>
+						</Ticks>
 
-						<Card.Root>
-							<Card.Header>
-								<Card.Title>Elementi da aggiornare</Card.Title>
-								<Card.Description>
-									{#if elementiPendentiTotaleIniziale > 0}
-										{elementiMigrati} di {elementiPendentiTotaleIniziale} elementi aggiornati.
-									{:else}
+						<Ticks class="flex flex-col gap-4">
+							<div class="flex flex-col gap-1.5">
+								<h2 class="text-title">Elementi da aggiornare</h2>
+								<!-- L'avanzamento come MISURA, in cifre tabulari: il numero cambia a ogni
+								     elemento migrato e, incolonnato, non fa ballare la riga sotto. -->
+								{#if elementiPendentiTotaleIniziale > 0}
+									<p class="text-muted-foreground flex items-baseline gap-2 text-sm">
+										<Measure
+											value={`${elementiMigrati}/${elementiPendentiTotaleIniziale}`}
+											unit="aggiornati"
+										/>
+									</p>
+								{:else}
+									<p class="text-muted-foreground text-sm">
 										Nessun elemento da aggiornare al momento.
-									{/if}
-								</Card.Description>
-							</Card.Header>
+									</p>
+								{/if}
+							</div>
 							{#if elementiPendenti.length > 0}
-								<Card.Content class="flex flex-col gap-2">
+								<div class="flex flex-col gap-3">
 									<Button
 										size="sm"
 										disabled={migrazioneTuttoInCorso || keyVersion !== elementiPendentiVersioneNuova}
@@ -1246,9 +1253,9 @@
 											</li>
 										{/each}
 									</ul>
-								</Card.Content>
+								</div>
 							{/if}
-						</Card.Root>
+						</Ticks>
 					{/if}
 				</div>
 			</Tabs.Content>

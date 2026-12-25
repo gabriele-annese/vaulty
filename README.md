@@ -33,7 +33,8 @@ affermazione, non solo promesso a parole.
 
 Go (stdlib `net/http`) + Postgres + Redis + Keycloak, SvelteKit 5 (SPA
 statica, servita dal binario Go via `//go:embed` — un solo processo, nessun
-microservizio), Caddy come reverse proxy TLS in produzione.
+microservizio), Caddy come reverse proxy TLS in produzione. Interfaccia scura,
+tema Vantage — vedi `docs/DESIGN.md`.
 
 ## Avvio rapido (sviluppo locale)
 
@@ -57,6 +58,7 @@ e come lanciare l'intera suite di test (`make test`, Playwright incluso).
 | `docs/DEPLOY.md` | Procedura di deploy in produzione (Docker Compose, CI/CD, rollback). |
 | `docs/AMMINISTRAZIONE.md` | Gestione utenti/gruppi, rotazione chiavi, audit log, backup, recupero (o non-recupero) da passphrase persa. |
 | `docs/DEBUG.md` | Problemi reali già incontrati, come riconoscerli di nuovo. |
+| `docs/DESIGN.md` | Il sistema di design (tema Vantage): token, tipografia, superfici, vincoli di CSP e accessibilità. |
 | `.plan/` | Piano, decisioni (`DECISIONS.md`), contratti (`CONTRACTS.md`), diario di avanzamento (`PROGRESS.md`) — il "perché" di ogni scelta non ovvia. |
 
 ## Licenza

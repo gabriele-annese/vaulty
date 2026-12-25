@@ -220,3 +220,77 @@ condivisi e un bug di logout già riscontrato in locale.
 - `.plan/DECISIONS.md` D37, `docs/VAULT_FORMAT.md` aggiornato. Verifica finale: `go build`/
   `go vet`/`gofmt -l`/`go test -race -count=1 ./...` (Postgres reale) e `npm test`/
   `npm run check`/`npm run e2e` (8 scenari) tutti verdi.
+
+## 2026-12-26 — Fase 6: redesign del frontend (Hallmark, tema Vantage) e bug del timeout di idle
+
+Due lavori indipendenti, tenuti in due commit separati.
+
+### Il bug del timeout di idle (prima di tutto, commit isolato)
+
+Regressione di `89fc047`, non un problema di backend: la pagina Impostazioni fotografava
+`vaultIdlePrefs.minutes` all'inizializzazione del componente, cioè prima che l'`$effect` del
+layout radice avesse letto `localStorage`. Dopo un F5 il campo mostrava sempre 30, e un
+salvataggio successivo riscriveva 30 sopra la scelta dell'utente. Dettaglio in D29.
+Causa comune con `a176f39`: nessun test copriva quella pagina, quindi entrambi i commit
+erano verdi. Ora ce ne sono tre, incluso il percorso esatto del bug segnalato.
+
+### Il redesign
+
+Invocato Hallmark come `redesign`, profondità **full**, tema **Vantage per richiesta
+esplicita** (nessun sorteggio), dial `object/steel`. Decisioni in D27-D30, sistema bloccato
+in `docs/DESIGN.md`. Astryx valutato e scartato con motivazione (D27); Hairline non
+disponibile su questa macchina.
+
+- **Token**: scaffold di Hallmark adattato invece che affiancato — le variabili shadcn
+  esistenti puntano ai token di Vantage, così tutte e undici le primitive già installate si
+  ritematizzano da un posto solo. Due rinomini obbligati (`--color-signal`, `--color-ink-3`)
+  perché shadcn usa `accent` e `muted` con un significato diverso.
+  **Trappola trovata e disinnescata**: lo scaffold scrive regole su `[data-slot]` per i
+  segnaposto fotografici, e shadcn-svelte marca con `data-slot` *ogni* componente — avrebbero
+  dipinto un gradiente e messo `overflow: hidden` su tutta l'interfaccia.
+- **Tipografia**: Geologica self-hosted (D28, supera D12).
+- **Firma**: la mascotte come oggetto scansionato (`vantage/point-cloud.svelte`). I suoi
+  pixel arancioni sono quelli che la sweep marca in lime: è il ponte fra marchio e tema,
+  e il motivo per cui l'arancione non compete col segnale.
+- **Composizione**: contenitore unico (prima la larghezza saltava fra 512, 672 e 896 pixel
+  fra una sezione e l'altra); la `Card` smette di essere l'unico contenitore, sostituita
+  dalle cornici ad angoli; il registro degli elementi diventa la firma dello strumento, con
+  la data di modifica — che l'API esponeva da sempre e che non era mai stata mostrata;
+  stati vuoti/caricamento/errore estratti in un componente solo (erano copiati byte per byte
+  in due pagine, più lo stesso spinner in altri cinque punti).
+- **Testi**: la spiegazione della distruzione alla lettura compariva **quattro volte** nello
+  stesso schermo di `/condividi`; ora sta una volta sola, accanto all'interruttore, cioè dove
+  la decisione si prende. Passata Unslop sulle stringhe riscritte: gli scanner lessicali sono
+  solo per l'inglese e declinano, l'unico flag strutturale (uniformità di lunghezza) non si
+  applica a microcopy che l'utente non legge mai insieme.
+
+### Verificato
+
+- `svelte-check` 0 errori; `npm test` 159/159; `go build ./...`; `make build`.
+- **Playwright 11/11.** Baseline misurata su `master` prima di cominciare: 10 passati, 1
+  fallito — quel fallimento era preesistente e il redesign della pagina di errore lo chiude
+  per davvero (D30). Durante il lavoro ne avevo rotti tre, con un secondo "Nuovo elemento"
+  dentro lo stato vuoto a 60px da quello dell'intestazione: duplicazione reale, non solo
+  localizzatore ambiguo, rimossa.
+- **Hallmark**: Floor da 23 FAIL a **0**, link 7/7, handler 69/70 con l'unico rimosso
+  (il selettore di tema) messo a verbale nello stamp. Registro del "prima" in `.hallmark/`.
+- **CSP di produzione in un browser vero**: build servita con esattamente la stringa di
+  `internal/api.UICSP`. Geologica carica da `'self'` su tutte e sei le rotte, zero
+  violazioni nostre. Ne restava una, non nostra (`#svelte-announcer`), resa innocua.
+- **360px**: nessuno scroll orizzontale su nessuna rotta; target di tocco tutti ≥44px tranne
+  la traccia dell'interruttore (18px), che però estende la propria area di tocco e la cui
+  etichetta è interamente cliccabile — comportamento preesistente e deliberato.
+- **`prefers-reduced-motion`**: la nuvola disegna un fotogramma e si ferma, verificato
+  byte-identico a 3 secondi di distanza.
+
+### Limiti noti / problemi aperti
+
+- Le schermate applicative stanno dietro Keycloak: il render automatico di `sloplint` copre
+  `/login`, `/s/[id]` e la pagina di errore, le altre sono state verificate a mano in un
+  browser con la sessione simulata.
+- `vault/aziendale/+page.svelte` resta un monolite da ~1300 righe. Il redesign ne ha
+  ricomposto solo il template, senza toccare lo script né i tre tab: separarlo è un lavoro
+  a sé.
+- Gli asset della mascotte pesano ~900KB di PNG, non ricompressi in questa passata.
+- Restano a verbale come WARN di Hallmark le etichette cliccabili lunghe senza `nowrap`
+  (troncate per scelta già prima) e le virgolette dritte nei testi italiani.

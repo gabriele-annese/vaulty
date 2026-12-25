@@ -6,7 +6,8 @@
 	// quell'URL come una rotta interna e non funzionerebbe.
 	import { goto } from '$app/navigation';
 	import { Button } from '#lib/components/ui/button/index.ts';
-	import Mascot from '#lib/components/mascot.svelte';
+	import PointCloud from '#lib/components/vantage/point-cloud.svelte';
+	import LockIcon from '@lucide/svelte/icons/lock';
 	import { session } from '#lib/state/session.svelte.ts';
 
 	// Chi arriva qui con una sessione già attiva (bookmark, tab rimasta apera da prima, …) non
@@ -22,16 +23,38 @@
 	});
 </script>
 
-<div class="flex min-h-[70vh] flex-col items-center justify-center gap-6 text-center">
-	<Mascot variant="full" class="h-40 w-auto sm:h-56" />
+<!-- L'unica pagina di Vaulty che si legge invece di usarla, e l'unica che vede chi non è
+     ancora entrato: qui sta la firma del tema. La mascotte non è appoggiata accanto al
+     titolo, è la cosa che il tema misura — un oggetto rilevato punto per punto, che oscilla
+     sotto una sweep, e i cui punti arancioni (gli occhi, la chiave) sono quelli che la sweep
+     segna in lime.
 
-	<div class="flex flex-col gap-2">
-		<h1 class="text-3xl font-bold tracking-tight">Vaulty</h1>
-		<p class="max-w-md text-muted-foreground">
-			Condividi segreti che si autodistruggono dopo la lettura, e tieni le password del tuo
-			team in un vault cifrato.
+     La nuvola sta ACCANTO al testo, mai sotto: è una regola esplicita di Vantage, e il motivo
+     è leggibilità. Titolo, frase e azione stanno tutti sopra la piega a 1280x800. -->
+<div
+	class="grid min-h-[68vh] items-center gap-10 md:grid-cols-[minmax(0,0.85fr)_minmax(0,1fr)] md:gap-16"
+>
+	<PointCloud
+		size={560}
+		class="mx-auto aspect-square w-56 shrink-0 sm:w-80 md:mx-0 md:w-full md:max-w-[26rem]"
+	/>
+
+	<div class="flex flex-col items-center gap-7 text-center md:items-start md:text-left">
+		<div class="flex flex-col gap-4">
+			<h1 class="text-hero max-w-none">Vaulty</h1>
+			<p class="lead text-muted-foreground">
+				Condividi segreti che si autodistruggono dopo la lettura, e tieni le password del tuo
+				team in un vault cifrato.
+			</p>
+		</div>
+
+		<Button href="/auth/login" size="lg">Accedi</Button>
+
+		<!-- La garanzia strutturale del prodotto, detta come una misura: è un fatto verificabile
+		     (docs/ARCHITETTURA.md), non una promessa di marketing. -->
+		<p class="text-muted-foreground flex items-center gap-2 text-sm">
+			<LockIcon class="size-3.5 shrink-0" aria-hidden="true" />
+			Cifratura nel browser: il server non vede mai il contenuto in chiaro.
 		</p>
 	</div>
-
-	<Button href="/auth/login" size="lg">Accedi</Button>
 </div>

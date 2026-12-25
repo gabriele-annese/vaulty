@@ -3,38 +3,17 @@
 	// sblocco del vault personale. La guardia di sessione è in +layout.ts (identica a
 	// condividi/+layout.ts), qui diamo per scontato session.status === 'authenticated'.
 	import { onMount } from 'svelte';
-	import { setMode, userPrefersMode } from 'mode-watcher';
-
-	// mode-watcher non esporta il tipo `Mode` dalla root del package (solo internamente in
-	// ./types.js): questi tre valori letterali sono però esattamente il suo underlying type
-	// (vedi node_modules/mode-watcher/dist/modes.js), quindi restano assegnabili a setMode()
-	// senza bisogno di importare un tipo che il package non espone pubblicamente.
-	type Tema = 'light' | 'dark' | 'system';
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Input } from '#lib/components/ui/input/index.ts';
 	import { Label } from '#lib/components/ui/label/index.ts';
 	import { Separator } from '#lib/components/ui/separator/index.ts';
-	import {
-		Card,
-		CardContent,
-		CardDescription,
-		CardFooter,
-		CardHeader,
-		CardTitle
-	} from '#lib/components/ui/card/index.ts';
+	import { Card } from '#lib/components/ui/card/index.ts';
 	import { Alert, AlertDescription, AlertTitle } from '#lib/components/ui/alert/index.ts';
+	import Ticks from '#lib/components/vantage/ticks.svelte';
 	import { session } from '#lib/state/session.svelte.ts';
 	import { getIdentity, changePassphrase, type Identity } from '#lib/api/identity.ts';
 	import { decryptPrivateKey, encryptPrivateKey } from '#lib/crypto/vault.ts';
 	import { vaultIdlePrefs } from '#lib/state/vault-idle-prefs.svelte.ts';
-
-	// ---------- Tema ----------
-
-	const OPZIONI_TEMA: { value: Tema; label: string }[] = [
-		{ value: 'light', label: 'Chiaro' },
-		{ value: 'dark', label: 'Scuro' },
-		{ value: 'system', label: 'Automatico' }
-	];
 
 	// ---------- Blocco automatico per inattività ----------
 	//
@@ -165,36 +144,27 @@
 	}
 </script>
 
-<div class="flex flex-col gap-6">
-	<h1 class="text-2xl font-bold tracking-tight">Impostazioni</h1>
+<!-- La Card "Tema" non c'è più: Vaulty ha un solo tema (vedi app.css), quindi non c'era nulla
+     da scegliere. Era anche l'unica impostazione per-dispositivo invece che per-account.
 
-	<Card>
-		<CardHeader>
-			<CardTitle>Tema</CardTitle>
-			<CardDescription>Scegli come vuoi vedere Vaulty su questo dispositivo.</CardDescription>
-		</CardHeader>
-		<CardContent class="flex-row flex-wrap gap-2">
-			{#each OPZIONI_TEMA as opzione (opzione.value)}
-				<Button
-					variant={userPrefersMode.current === opzione.value ? 'default' : 'outline'}
-					size="sm"
-					onclick={() => setMode(opzione.value)}
-				>
-					{opzione.label}
-				</Button>
-			{/each}
-		</CardContent>
-	</Card>
+     Le tre impostazioni restanti non pesano uguale — cambiare la passphrase del vault è
+     l'unica operazione da cui non si torna indietro con un click — e prima stavano in quattro
+     Card identiche impilate con lo stesso gap: una scala grigia senza gerarchia, dove "Tema"
+     e "Cambia la passphrase" avevano lo stesso peso visivo. Ora le due impostazioni ordinarie
+     stanno affiancate in pannelli a cornice, e quella pericolosa sta sotto, sola, su una
+     superficie propria e separata da una riga. -->
+<div class="flex flex-col gap-8">
+	<h1>Impostazioni</h1>
 
-	<Card>
-		<CardHeader>
-			<CardTitle>Blocco automatico</CardTitle>
-			<CardDescription>
-				Dopo quanti minuti di inattività richiedere di nuovo la passphrase, bloccando sia il
-				vault personale sia quello aziendale (condividono la stessa identità).
-			</CardDescription>
-		</CardHeader>
-		<CardContent>
+	<div class="grid gap-5 md:grid-cols-2 md:gap-8">
+		<Ticks class="flex flex-col gap-4">
+			<div class="flex flex-col gap-1.5">
+				<h2 class="text-title">Blocco automatico</h2>
+				<p class="text-muted-foreground text-sm">
+					Dopo quanti minuti di inattività richiedere di nuovo la passphrase, bloccando sia
+					il vault personale sia quello aziendale (condividono la stessa identità).
+				</p>
+			</div>
 			<!-- Il modulo compare solo quando la preferenza dell'utente è stata davvero letta: il
 			     valore vero arriva al primo flush degli effect (routes/+layout.svelte), quindi
 			     questo ramo in pratica non si vede mai — ma evita che un click velocissimo su
@@ -220,38 +190,38 @@
 						}}
 					/>
 				</div>
-				<Button type="submit" size="sm">Salva</Button>
+				<Button type="submit">Salva</Button>
 				{#if idleMessaggio}
 					<p class="text-sm text-muted-foreground">{idleMessaggio}</p>
 				{/if}
 			</form>
 			{/if}
-		</CardContent>
-	</Card>
+		</Ticks>
 
-	<Card>
-		<CardHeader>
-			<CardTitle>Account</CardTitle>
-			<CardDescription>Il tuo accesso a Vaulty.</CardDescription>
-		</CardHeader>
-		<CardContent>
-			<p class="text-sm">{session.user?.email}</p>
-		</CardContent>
-		<CardFooter>
-			<Button variant="outline" onclick={() => session.logout()}>Esci</Button>
-		</CardFooter>
-	</Card>
+		<Ticks class="flex flex-col gap-4">
+			<div class="flex flex-col gap-1.5">
+				<h2 class="text-title">Account</h2>
+				<p class="text-muted-foreground text-sm">Il tuo accesso a Vaulty.</p>
+			</div>
+			<p class="text-sm break-words">{session.user?.email}</p>
+			<div class="mt-auto">
+				<Button variant="outline" onclick={() => session.logout()}>Esci</Button>
+			</div>
+		</Ticks>
+	</div>
 
-	<Card>
-		<CardHeader>
-			<CardTitle>Cambia la passphrase del vault</CardTitle>
-			<CardDescription>
+	<!-- L'unica operazione irreversibile della pagina sta da sola, su una superficie propria,
+	     dopo una riga che la stacca dalle due ordinarie qui sopra. -->
+	<Card class="gap-5 px-5">
+		<div class="flex flex-col gap-1.5">
+			<h2 class="text-title">Cambia la passphrase del vault</h2>
+			<p class="text-muted-foreground text-sm">
 				La passphrase serve a sbloccare la tua chiave privata su questo e sugli altri
 				dispositivi: non viene mai inviata al server in chiaro. È una sola per entrambi i
 				vault (personale e aziendale): non esistono due passphrase separate da ricordare.
-			</CardDescription>
-		</CardHeader>
-		<CardContent class="flex flex-col gap-4">
+			</p>
+		</div>
+		<div class="flex flex-col gap-4">
 			{#if statoCaricamento === 'in-corso'}
 				<p class="text-sm text-muted-foreground">Caricamento…</p>
 			{:else if statoCaricamento === 'errore'}
@@ -262,7 +232,7 @@
 				<Button variant="outline" size="sm" onclick={() => void caricaIdentita()}>Riprova</Button>
 			{:else if statoCaricamento === 'nessuna-identita'}
 				<p class="text-sm text-muted-foreground">
-					Configura prima il tuo vault personale da "Vault" per poter impostare una
+					Configura prima il tuo vault personale da «Vault» per poter impostare una
 					passphrase.
 				</p>
 			{:else}
@@ -315,6 +285,6 @@
 					</Button>
 				</form>
 			{/if}
-		</CardContent>
+		</div>
 	</Card>
 </div>

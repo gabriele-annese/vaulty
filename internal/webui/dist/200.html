@@ -1,14 +1,73 @@
 <!doctype html>
+<!-- lang="it": l'interfaccia è interamente in italiano, ma il documento si dichiarava
+     inglese. Non è un dettaglio cosmetico — è la lingua con cui uno screen reader pronuncia
+     ogni parola della pagina, e con "en" leggeva l'italiano con la fonetica sbagliata. -->
 <html lang="it">
 	<head>
 		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<meta name="text-scale" content="scale" />
 		<title>Vaulty</title>
+		<meta
+			name="description"
+			content="Vault zero-knowledge self-hosted: link a lettura unica, vault personale e aziendale, cifrati sempre e solo nel browser."
+		/>
+		<!-- Il valore di --color-paper (web/src/tokens.css). Un meta non è un foglio di stile e
+		     non può leggere una variabile CSS: se il fondo del tema cambia, va cambiato anche
+		     qui. Serve a far tingere del colore giusto la barra del browser su mobile, invece
+		     del bianco di sistema attorno a una pagina blu-nera. -->
+		<meta name="theme-color" content="oklch(13.5% 0.012 235)" />
+		<link href="/_app/immutable/entry/start.DFqNX_lA.js" rel="modulepreload">
+		<link href="/_app/immutable/entry/payload.DSmR2FwN.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/DUTjbZNf.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/Bb8Mu1iH.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/9Emxzu5J.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/BJLurcCV.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/D7_nq3CX.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/Q0TFFa4G.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/Bbkvzshl.js" rel="modulepreload">
+		<link href="/_app/immutable/entry/app.DFQn72gU.js" rel="modulepreload">
+		<link href="/_app/immutable/nodes/0.BZKW37PO.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/P3Pd_6ND.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/CZZuq3xz.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/DqAKduMo.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/DQq7rPyx.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/CAwaadWT.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/CQ9WBSRc.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/D4gEzLm3.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/C6EAFfdb.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/B-bGJguW.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/BTMKGcf-.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/CQqKVATs.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/CawBqb72.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/l8yfL_Mi.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/ClwBOJEF.js" rel="modulepreload">
+		<link href="/_app/immutable/chunks/B_wjGx_z.js" rel="modulepreload">
+		
+		<link href="/_app/immutable/assets/0.DkrsWZmK.css" rel="stylesheet">
 	</head>
-	<body>
-		<p>
-			Build del frontend non ancora eseguita: questo è il placeholder di bootstrap committato
-			(vedi internal/webui/webui.go). Esegui <code>make frontend</code> (o <code>make run</code>)
-			per generare la build reale.
-		</p>
+	<body data-sveltekit-preload-data="hover">
+		<!-- `class` e non `style="display: contents"`: la CSP di produzione è `style-src 'self'`
+		     senza 'unsafe-inline' (internal/api/middleware.go), quindi quell'attributo inline
+		     veniva scartato e questo wrapper diventava un box a blocchi invece di sparire dal
+		     flusso del layout. La classe è in web/src/app.css. -->
+		<div class="sk-contents">
+			<script>
+				{
+					__sveltekit_5gctzl = {
+						base: "",
+						version: "1798239921441"
+					};
+
+					const element = document.currentScript.parentElement;
+
+					import("/_app/immutable/entry/start.DFqNX_lA.js").then(async (kit) => {
+						kit.init(__sveltekit_5gctzl);
+						const app = await import("/_app/immutable/entry/app.DFQn72gU.js");
+						kit.start(app, element);
+					});
+				}
+			</script>
+		</div>
 	</body>
 </html>

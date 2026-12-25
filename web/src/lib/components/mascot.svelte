@@ -8,7 +8,7 @@
 	import { cn } from '#lib/utils.ts';
 
 	type Variant = 'full' | 'bust';
-	type Mood = 'default' | 'sad' | 'muted';
+	type Mood = 'default' | 'sad' | 'muted' | 'scan';
 
 	interface Props {
 		variant?: Variant;
@@ -26,11 +26,16 @@
 
 	// sad: desaturare spegne anche il bagliore arancione degli occhi (si legge come
 	// "spento/sconfitto"), pensato per errori/link scaduti. muted: solo opacità ridotta, per
-	// stati vuoti neutri dove non è successo nulla di sbagliato.
+	// stati vuoti neutri dove non è successo nulla di sbagliato. scan: il trattamento
+	// fotografico di Vantage (contrasto appena alzato, saturazione tolta quasi del tutto)
+	// porta il PNG dentro la tavolozza acciaio del tema, così l'arancione del marchio non
+	// compete col segnale lime in uno stato vuoto — il colore pieno resta dove la mascotte è
+	// davvero il soggetto.
 	const moodClasses: Record<Mood, string> = {
 		default: '',
 		sad: 'grayscale opacity-60 -rotate-3',
-		muted: 'opacity-70'
+		muted: 'opacity-70',
+		scan: 'saturate-[0.18] contrast-[1.06] opacity-80'
 	};
 </script>
 

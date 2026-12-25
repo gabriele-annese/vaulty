@@ -52,10 +52,17 @@
 	}: Props = $props();
 </script>
 
+<!-- Traccia in paper nudo con una cornice hairline, non un riquadro riempito: in Vantage la
+     profondità viene dalla chiarezza del fondo, e il segmento attivo deve leggersi come
+     ACCESO. Prima era l'opposto: traccia su paper-2 e segmento attivo su paper, cioè più
+     scuro dello sfondo su cui poggiava, e sembrava un buco invece di una selezione. -->
 <div
 	role="group"
 	aria-label={ariaLabel}
-	class={cn('inline-flex gap-0.5 rounded-md border bg-muted p-0.5', className)}
+	class={cn(
+		'inline-flex gap-0.5 rounded-pill border border-[var(--color-rule)] bg-transparent p-0.5',
+		className
+	)}
 >
 	{#each options as option (option.value)}
 		{@const active = option.value === value}
@@ -66,10 +73,10 @@
 			class={cn(
 				// py-2.5 sotto `sm:` (stesso spartiacque di button.svelte/input.svelte): un
 				// segmento comodo da toccare col dito su schermo stretto.
-				'inline-flex flex-1 items-center justify-center gap-1.5 rounded-[calc(var(--radius)-4px)] px-3 py-2.5 text-sm font-medium transition-colors sm:py-1.5',
+				'inline-flex flex-1 items-center justify-center gap-1.5 rounded-pill px-4 py-3 text-sm whitespace-nowrap transition-colors sm:py-1.5',
 				'disabled:pointer-events-none disabled:opacity-50',
 				active
-					? 'bg-background text-foreground shadow-xs'
+					? 'bg-secondary text-foreground'
 					: 'text-muted-foreground hover:text-foreground'
 			)}
 			onclick={() => {

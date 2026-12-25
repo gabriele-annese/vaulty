@@ -8,6 +8,7 @@
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { badgeVariants } from '#lib/components/ui/badge/index.ts';
 	import SegmentedControl, { type SegmentedOption } from '#lib/components/segmented-control.svelte';
+	import LiveDot from '#lib/components/vantage/live-dot.svelte';
 	import SearchIcon from '@lucide/svelte/icons/search';
 	import XIcon from '@lucide/svelte/icons/x';
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
@@ -39,6 +40,12 @@
 		 * a vedere il pulsante esattamente come oggi.
 		 */
 		canCreateFolder?: boolean;
+		/**
+		 * Quante voci la ricerca sta mostrando. Serve solo durante una ricerca: è l'unico
+		 * punto dell'interfaccia dove il lime significa letteralmente ciò che significa nel
+		 * tema — "trovato". Opzionale: chi non la passa vede la barra come prima.
+		 */
+		resultCount?: number;
 	}
 
 	let {
@@ -48,6 +55,7 @@
 		selectedTags,
 		breadcrumb,
 		onNavigate,
+		resultCount,
 		onNewFolder,
 		canCreateFolder = true
 	}: Props = $props();
@@ -83,8 +91,17 @@
 
 	<div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-2">
 		{#if searching}
-			<p class="text-muted-foreground min-w-0 truncate text-sm">
-				Risultati per «{search.trim()}»
+			<!-- "Trovato" è esattamente ciò che il lime significa nel tema, e questo è il solo
+			     punto dell'app in cui la parola è letterale. Il conteggio è in cifre tabulari:
+			     cambiando i caratteri della ricerca il numero non fa saltare la riga. -->
+			<p class="text-muted-foreground flex min-w-0 items-center gap-2 text-sm">
+				<LiveDot on={(resultCount ?? 0) > 0} label="Esito della ricerca:" />
+				<span class="min-w-0 truncate">Risultati per «{search.trim()}»</span>
+				{#if resultCount !== undefined}
+					<span class="num text-foreground shrink-0">
+						{resultCount}<span class="u">&thinsp;{resultCount === 1 ? 'trovato' : 'trovati'}</span>
+					</span>
+				{/if}
 			</p>
 		{:else}
 			<nav aria-label="Percorso cartelle" class="flex min-w-0 items-center gap-1 overflow-x-auto text-sm">
@@ -98,7 +115,7 @@
 				{#each breadcrumb as node, i (node.id)}
 					<ChevronRightIcon class="text-muted-foreground size-3.5 shrink-0" />
 					{#if i === breadcrumb.length - 1}
-						<span class="shrink-0 font-medium">{node.name}</span>
+						<span class="text-foreground shrink-0">{node.name}</span>
 					{:else}
 						<button
 							type="button"
