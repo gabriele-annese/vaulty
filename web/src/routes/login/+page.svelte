@@ -52,9 +52,17 @@
 
 		<!-- La garanzia strutturale del prodotto, detta come una misura: è un fatto verificabile
 		     (docs/ARCHITETTURA.md), non una promessa di marketing. -->
-		<p class="text-muted-foreground flex items-center gap-2 text-sm">
-			<LockIcon class="size-3.5 shrink-0" aria-hidden="true" />
-			Cifratura nel browser: il server non vede mai il contenuto in chiaro.
-		</p>
+		<div class="flex flex-col items-center gap-3 md:items-start">
+			<p class="text-muted-foreground flex items-center gap-2 text-sm">
+				<LockIcon class="size-3.5 shrink-0" aria-hidden="true" />
+				Cifratura nel browser: il server non vede mai il contenuto in chiaro.
+			</p>
+			<a
+				href="/informazioni"
+				class="text-muted-foreground hover:text-foreground text-sm underline underline-offset-4"
+			>
+				Cos'è Vaulty
+			</a>
+		</div>
 	</div>
 </div>

@@ -36,7 +36,8 @@
 			...(session.user?.is_company_member
 				? [{ href: '/vault/aziendale', label: 'Vault aziendale' }]
 				: []),
-			{ href: '/impostazioni', label: 'Impostazioni' }
+			{ href: '/impostazioni', label: 'Impostazioni' },
+			{ href: '/informazioni', label: 'Informazioni' }
 		] satisfies { href: string; label: string }[]
 	);
 
@@ -245,11 +246,14 @@
 	</Dialog.Root>
 {:else if session.status === 'anonymous'}
 	<header class="border-border border-b">
-		<nav class="app-container py-3">
-			<span class="text-foreground inline-flex items-center gap-2 text-sm tracking-[0.01em]">
+		<nav class="app-container flex items-center justify-between gap-4 py-3">
+			<span class="text-foreground inline-flex h-11 items-center gap-2 text-sm tracking-[0.01em] sm:h-auto">
 				<Mascot variant="bust" mood="scan" class="size-6" />
 				Vaulty
 			</span>
+			<!-- /informazioni è pubblica: è l'unica cosa che un visitatore non autenticato può
+			     leggere, quindi da qui dev'essere raggiungibile. -->
+			<a href="/informazioni" class={navLinkClass('/informazioni')}>Informazioni</a>
 		</nav>
 	</header>
 {/if}

@@ -294,3 +294,24 @@ disponibile su questa macchina.
 - Gli asset della mascotte pesano ~900KB di PNG, non ricompressi in questa passata.
 - Restano a verbale come WARN di Hallmark le etichette cliccabili lunghe senza `nowrap`
   (troncate per scelta già prima) e le virgolette dritte nei testi italiani.
+
+## 2026-12-26 — Aggiunte dopo il redesign: pagina `/informazioni` e porta blindata rilevata
+
+Richiesta dell'utente a redesign concluso. Dettaglio e motivazioni in D31.
+
+- `point-cloud.svelte` prende una prop `subject`: la mascotte campionata da PNG come prima,
+  oppure una porta blindata **generata** (cerchi, raggi, bulloni, volantino). Rotazione,
+  sweep, pausa fuori schermo e rispetto della CSP restano un'implementazione sola.
+- Nuova rotta pubblica `/informazioni`: cosa fa Vaulty, perché esiste, come funziona.
+  Nessun numero e nessuna citazione — tutto quello che afferma è una proprietà verificabile
+  del codice. Raggiungibile dalla navigazione, dalla barra anonima, da `/login` e da
+  `/s/[id]`.
+- `/s/[id]` mostra ora la stessa mascotte rilevata di `/login` al posto del profilo di
+  sezione: chi apre un link condiviso spesso non ha mai visto Vaulty.
+- Il lime sulla porta è stato ristretto al solo mozzo del volantino: acceso tutto, misurava
+  circa 1700 pixel, cioè un riempimento, e il tema ne ammette uno non più grande di una
+  pillola.
+
+Verificato: `svelte-check` 0 errori, 159 test unitari, Playwright 11/11, `go vet`,
+`make build`, Floor di Hallmark ancora 0 FAIL. A 360px e 1280px nessuno scroll orizzontale
+su entrambe le pagine nuove.

@@ -328,3 +328,16 @@
 - La pagina di errore non mostrava mai il codice di stato né il messaggio del server: un 404 e un 500 si leggevano identici, e `Pagina non trovata` (lanciato da `vault/aziendale/+layout.ts`) non arrivava a nessuno. Ora il codice è una misura accanto al motivo — il che fa anche passare `e2e/vault-aziendale-visibility.spec.ts:42`, **già rotto prima del redesign** (baseline verificata su `master`: 10 passati, 1 fallito).
 
 Resta una violazione di CSP a console che non è nostra: SvelteKit inietta la propria live-region `#svelte-announcer` con uno `style=` inline. Le stesse regole sono ora anche in `app.css`, così l'elemento resta nascosto comunque; l'attributo non si può togliere senza toccare SvelteKit.
+
+## D31 — Pagina `/informazioni` pubblica, e la porta blindata come secondo soggetto rilevato
+
+**Contesto:** richiesta dell'utente dopo il redesign: la mascotte rilevata anche sulla pagina di un segreto condiviso, una pagina che spieghi cosa fa il sito e perché esiste, e una porta blindata resa come la mascotte — nuvola di punti con il segnale lime, il tutto responsive.
+
+**Decisione:**
+- **Rotta `/informazioni`**, in italiano come tutte le altre (`/condividi`, `/impostazioni`), **senza guardia di sessione**: se servisse un accesso per leggere a cosa serve il prodotto, la pagina sarebbe inutile. È raggiungibile dalla navigazione autenticata, dalla barra anonima (dove è l'unica voce, perché è l'unica cosa che un visitatore può leggere), da `/login` e da `/s/[id]`.
+- **Niente numeri, citazioni o loghi**: tutto ciò che la pagina afferma è una proprietà verificabile del codice (`docs/ARCHITETTURA.md`, `docs/FORMAT.md`, `docs/THREAT_MODEL.md`), mai una promessa di marketing. Il gate 46a di Hallmark vieta le metriche inventate, e qui non ce n'è nessuna da inventare: il punto del prodotto è strutturale.
+- **`point-cloud.svelte` prende una prop `subject`** (`mascot` | `vault`) invece di diventare due componenti: cambia solo il generatore dei punti, mentre rotazione, sweep, pausa fuori schermo, `prefers-reduced-motion` e il rispetto della CSP restano un'implementazione sola.
+- **La porta blindata è generata, non campionata**: cerchi, raggi e bulloni sono geometria, e un PNG sarebbe lo stesso disegno più pesante e a risoluzione fissa. Ne consegue che `subject="vault"` non ha un fallback senza JavaScript, al contrario della mascotte che mostra il proprio PNG.
+- **Solo il mozzo del volantino è "trovato"**: un volantino intero acceso di lime misurava circa 1700 pixel, cioè un riempimento, e il tema ne ammette uno non più grande di una pillola. Ristretto al mozzo (circa 500 pixel), il segnale indica il punto che apre la porta invece di colorare la porta.
+
+**Conseguenze:** `/s/[id]` perde il profilo di sezione in favore della mascotte rilevata, la stessa di `/login`: chi apre un link condiviso spesso non ha mai visto Vaulty, e quella è la prima e unica pagina in cui lo incontra. Verificato a 360px e a 1280px: nessuno scroll orizzontale su nessuna delle due pagine, le nuvole si rimpiccioliscono e restano sopra il testo invece di sparire. Playwright 11/11, Floor di Hallmark ancora 0 FAIL.

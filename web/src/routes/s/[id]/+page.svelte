@@ -8,7 +8,7 @@
 	import { onDestroy, onMount } from 'svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import Ticks from '#lib/components/vantage/ticks.svelte';
-	import SectionCut from '#lib/components/vantage/section-cut.svelte';
+	import PointCloud from '#lib/components/vantage/point-cloud.svelte';
 	import LiveDot from '#lib/components/vantage/live-dot.svelte';
 	import { Alert, AlertTitle, AlertDescription } from '#lib/components/ui/alert/index.js';
 	import Mascot from '#lib/components/mascot.svelte';
@@ -134,12 +134,18 @@
      Il momento lime è la rivelazione: il segreto trovato. -->
 <div class="flex min-h-[60vh] flex-col justify-center gap-8">
 	<div class="grid gap-8 md:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)] md:items-center">
-		<div class="flex flex-col gap-5">
+		<div class="flex flex-col items-center gap-5 text-center md:items-start md:text-left">
+			<!-- La stessa mascotte rilevata di /login: chi apre un link condiviso spesso non ha
+			     mai visto Vaulty, e questa è la prima e unica pagina in cui lo incontra. Su
+			     schermo stretto si rimpicciolisce e resta sopra il pannello, non sparisce. -->
+			<PointCloud size={460} class="aspect-square w-36 shrink-0 sm:w-48 md:w-56" />
 			<h1 class="text-section">Apri il segreto</h1>
-			<SectionCut height={72} class="max-w-sm opacity-70" />
 			<p class="text-muted-foreground text-sm">
 				Cifrato nel browser di chi te l'ha mandato: il server non ha mai visto il contenuto.
 			</p>
+			<a href="/informazioni" class="text-muted-foreground hover:text-foreground text-sm underline underline-offset-4">
+				Cos'è Vaulty
+			</a>
 		</div>
 
 		<Ticks padding="lg">

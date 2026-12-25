@@ -23,6 +23,13 @@
 	import { cn } from '#lib/utils.ts';
 
 	interface Props {
+		/**
+		 * Cosa viene rilevato. `mascot` campiona il PNG della mascotte; `vault` genera i punti
+		 * di una porta blindata, senza alcun asset — la porta è descritta da cerchi, raggi e
+		 * bulloni, cioè da geometria, e un PNG sarebbe solo un modo più pesante di dire la
+		 * stessa cosa a una risoluzione fissa.
+		 */
+		subject?: 'mascot' | 'vault';
 		/** Lato del canvas in pixel CSS. Il disegno si adatta, il campionamento no. */
 		size?: number;
 		/** Un punto ogni quanti pixel dell'immagine sorgente: più basso, più denso. */
@@ -30,7 +37,7 @@
 		class?: string;
 	}
 
-	let { size = 420, step = 3, class: className }: Props = $props();
+	let { subject = 'mascot', size = 420, step = 3, class: className }: Props = $props();
 
 	let canvas = $state<HTMLCanvasElement | null>(null);
 	let pronto = $state(false);
@@ -88,6 +95,89 @@
 			}
 		}
 		return d;
+	}
+
+	/**
+	 * I punti di una porta blindata, generati invece che campionati: anello esterno, faccia a
+	 * cupola, cerchi concentrici, raggi, bulloni e il volantino centrale.
+	 *
+	 * Il volantino e la toppa sono i punti "trovati", quelli che la sweep marca in lime: su
+	 * una porta blindata il punto che conta è quello che la apre, esattamente come sulla
+	 * mascotte erano gli occhi e la chiave.
+	 */
+	function generaVault(): Punto[] {
+		const p: Punto[] = [];
+		const R = 0.46; // raggio della porta, nello stesso spazio normalizzato della mascotte
+
+		/** Cupola: la faccia sporge al centro e rientra verso il bordo. */
+		const cupola = (r: number) => Math.sqrt(Math.max(0, 1 - (r / R) ** 2)) * 0.16;
+
+		// Faccia della porta: anelli concentrici a passo costante, con un numero di punti
+		// proporzionale alla circonferenza — così la densità resta uniforme invece di
+		// addensarsi al centro come farebbe una griglia polare ingenua.
+		for (let r = 0.012; r <= R; r += 0.0105) {
+			const quanti = Math.max(6, Math.round((2 * Math.PI * r) / 0.0105));
+			for (let i = 0; i < quanti; i++) {
+				const a = (i / quanti) * Math.PI * 2;
+				const x = Math.cos(a) * r;
+				const y = Math.sin(a) * r;
+				const z = cupola(r);
+
+				// Le fasce di luminosità disegnano la porta: cerchi incisi, otto raggi, la
+				// corona di bulloni e il bordo esterno stanno in chiaro, il resto in scuro.
+				let h = 0;
+				const vicinoA = (q: number) => Math.abs(r - q) < 0.009;
+				if (vicinoA(R) || vicinoA(R * 0.84) || vicinoA(R * 0.62)) h = 2;
+				else if (r > R * 0.2 && Math.abs(((a * 8) % (Math.PI * 2)) - Math.PI) < 0.22) h = 1;
+
+				// Bulloni: otto dischetti sulla corona, sollevati sopra la faccia.
+				let bullone = false;
+				if (Math.abs(r - R * 0.73) < 0.05) {
+					const aB = Math.round((a / (Math.PI * 2)) * 8) / 8 * Math.PI * 2;
+					const dx = x - Math.cos(aB) * R * 0.73;
+					const dy = y - Math.sin(aB) * R * 0.73;
+					if (Math.hypot(dx, dy) < 0.032) bullone = true;
+				}
+				if (bullone) h = 2;
+
+				p.push({ x, y, z: bullone ? z + 0.05 : z, h, trovato: false });
+			}
+		}
+
+		// Volantino: cinque razze e corona davanti alla faccia, in acciaio chiaro.
+		const Rv = R * 0.3;
+		for (let i = 0; i < 5; i++) {
+			const a = (i / 5) * Math.PI * 2;
+			for (let t = 0; t <= Rv; t += 0.008) {
+				p.push({ x: Math.cos(a) * t, y: Math.sin(a) * t, z: cupola(0) + 0.1, h: 2, trovato: false });
+			}
+		}
+		for (let i = 0; i < 180; i++) {
+			const a = (i / 180) * Math.PI * 2;
+			p.push({ x: Math.cos(a) * Rv, y: Math.sin(a) * Rv, z: cupola(0) + 0.1, h: 2, trovato: false });
+		}
+
+		// Solo il MOZZO è "trovato". Un volantino intero acceso di lime sarebbe un
+		// riempimento, e il tema ne ammette uno non più grande di una pillola: il segnale deve
+		// indicare il punto che apre la porta, non colorare la porta.
+		for (let r = 0.003; r < Rv * 0.26; r += 0.006) {
+			const quanti = Math.max(5, Math.round((2 * Math.PI * r) / 0.006));
+			for (let i = 0; i < quanti; i++) {
+				const a = (i / quanti) * Math.PI * 2;
+				p.push({ x: Math.cos(a) * r, y: Math.sin(a) * r, z: cupola(0) + 0.12, h: 2, trovato: true });
+			}
+		}
+
+		// Corpo dietro la faccia: dà spessore, così ruotando non si vede un disco piatto.
+		for (let r = 0.03; r <= R; r += 0.028) {
+			const quanti = Math.max(6, Math.round((2 * Math.PI * r) / 0.028));
+			for (let i = 0; i < quanti; i++) {
+				const a = (i / quanti) * Math.PI * 2;
+				p.push({ x: Math.cos(a) * r, y: Math.sin(a) * r, z: -0.12, h: 0, trovato: false });
+			}
+		}
+
+		return p;
 	}
 
 	/** Risolve un colore di token in RGB dipingendolo davvero: così oklch() non va interpretato
@@ -307,18 +397,32 @@
 		el.width = Math.round(size * dpr);
 		el.height = Math.round(size * dpr);
 
-		const img = new Image();
-		img.src = mascotBust;
-		img.decoding = 'async';
-		const quandoPronta = () => {
-			campiona(img);
-			if (punti.length === 0) return; // niente da mostrare: resta il PNG sotto
+		// Alias tipato, stesso motivo di `ctx` sopra: dentro una funzione annidata TypeScript
+		// non trasporta il restringimento di `el`, che tornerebbe "possibly null".
+		const bersaglio: HTMLCanvasElement = el;
+
+		function avvia() {
+			if (punti.length === 0) return; // niente da mostrare: resta il PNG sotto, se c'è
 			pronto = true;
-			osservatore.observe(el);
+			osservatore.observe(bersaglio);
 			riparti();
-		};
-		if (img.complete) quandoPronta();
-		else img.addEventListener('load', quandoPronta, { once: true });
+		}
+
+		if (subject === 'vault') {
+			// Geometria pura: nessun asset da attendere.
+			punti = generaVault();
+			avvia();
+		} else {
+			const img = new Image();
+			img.src = mascotBust;
+			img.decoding = 'async';
+			const quandoPronta = () => {
+				campiona(img);
+				avvia();
+			};
+			if (img.complete) quandoPronta();
+			else img.addEventListener('load', quandoPronta, { once: true });
+		}
 
 		ridottoMovimento.addEventListener('change', riparti);
 
@@ -331,20 +435,23 @@
 </script>
 
 <div class={cn('relative isolate', className)}>
-	<!-- Il PNG è il contenuto reale: resta l'unica cosa visibile se JavaScript è spento o se
-	     il campionamento non produce punti. Il canvas lo copre solo quando ha davvero qualcosa
-	     da disegnare. -->
-	<img
-		src={mascotBust}
-		alt=""
-		aria-hidden="true"
-		width={size}
-		height={size}
-		class={cn(
-			'pointer-events-none h-full w-full object-contain select-none',
-			pronto && 'invisible'
-		)}
-	/>
+	{#if subject === 'mascot'}
+		<!-- Il PNG è il contenuto reale: resta l'unica cosa visibile se JavaScript è spento o
+		     se il campionamento non produce punti. Il canvas lo copre solo quando ha davvero
+		     qualcosa da disegnare. La porta blindata non ha un PNG di riserva: è generata, e
+		     senza JavaScript semplicemente non c'è nulla da mostrare al posto suo. -->
+		<img
+			src={mascotBust}
+			alt=""
+			aria-hidden="true"
+			width={size}
+			height={size}
+			class={cn(
+				'pointer-events-none h-full w-full object-contain select-none',
+				pronto && 'invisible'
+			)}
+		/>
+	{/if}
 	<canvas
 		bind:this={canvas}
 		width={size}

@@ -86,11 +86,22 @@ Il colore non porta mai l'informazione da solo: accanto al punto lime c'è sempr
 
 ## La nuvola di punti
 
-`vantage/point-cloud.svelte` è la firma. Campiona `mascot-bust.png`, ricava il volume con
-una distance transform di chamfer sulla sagoma, dispone due gusci di punti e li fa oscillare
-mentre una sweep li attraversa. I pixel **arancioni** del marchio (gli occhi, la chiave)
-sono quelli che la sweep marca in **lime**: è il ponte fra la mascotte e il tema, e il
-motivo per cui l'arancione del marchio non compete col segnale.
+`vantage/point-cloud.svelte` è la firma. Ha due soggetti, scelti con la prop `subject`.
+
+**`mascot`** (default) campiona `mascot-bust.png`, ricava il volume con una distance
+transform di chamfer sulla sagoma, dispone due gusci di punti e li fa oscillare mentre una
+sweep li attraversa. I pixel **arancioni** del marchio (gli occhi, la chiave) sono quelli
+che la sweep marca in **lime**: è il ponte fra la mascotte e il tema, e il motivo per cui
+l'arancione del marchio non compete col segnale. Si usa su `/login`, su `/s/[id]` e in
+chiusura di `/informazioni`.
+
+**`vault`** genera invece i punti di una porta blindata — anello esterno, faccia a cupola,
+cerchi incisi, otto raggi, corona di bulloni, volantino — senza alcun asset: la porta è
+descritta da geometria, e un PNG sarebbe solo un modo più pesante di dire la stessa cosa a
+una risoluzione fissa. Qui il punto "trovato" è **solo il mozzo** del volantino, non tutto
+il volantino: il segnale indica il punto che apre la porta, non colora la porta. Si usa in
+apertura di `/informazioni`. Non ha un PNG di riserva: senza JavaScript non c'è nulla da
+mostrare al posto suo.
 
 Vincoli:
 
@@ -113,7 +124,7 @@ Hallmark distingue pagine da schermate applicative, e le regole cambiano.
 
 | Rotta | Ambito |
 |---|---|
-| `/login`, `/s/[id]`, pagina di errore | pagina: hanno un titolo grande, respirano, si leggono |
+| `/login`, `/s/[id]`, `/informazioni`, pagina di errore | pagina: hanno un titolo grande, respirano, si leggono |
 | `/condividi`, `/vault/*`, `/impostazioni` | schermata applicativa: densità, nessun hero, nessun budget di parole |
 
 Sulle schermate applicative restano vincolanti token, contrasto, focus, i quattro stati di
