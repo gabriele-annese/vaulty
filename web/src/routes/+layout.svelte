@@ -92,8 +92,13 @@
 	// preferenza è per-account, non per-dispositivo (vedi il commento in testa a
 	// vault-idle-prefs.svelte.ts — bug reale, due account sullo stesso browser si
 	// "passavano" a vicenda lo stesso valore prima di questa correzione).
+	// Attraverso un $derived, non leggendo session.user dentro l'effect: così la dipendenza è
+	// l'ID, non l'intero oggetto utente. Un session.refresh() sostituisce l'oggetto anche
+	// quando l'ID è identico, e rileggerebbe inutilmente localStorage sopra lo stato corrente.
+	const idlePrefsUserId = $derived(session.user?.user_id ?? null);
+
 	$effect(() => {
-		vaultIdlePrefs.loadForUser(session.user?.user_id ?? null);
+		vaultIdlePrefs.loadForUser(idlePrefsUserId);
 	});
 
 	// Blocco automatico per inattività (vedi #lib/state/vault-idle-prefs.svelte.ts): montato

@@ -42,7 +42,21 @@
 	// STESSA identità (vedi la Card "Cambia la passphrase" sotto), quindi vaultKeys.lock()
 	// (fatto scattare da routes/+layout.svelte) li riblocca sempre insieme — avere due valori
 	// configurabili indipendenti non cambierebbe mai il comportamento osservabile.
-	let idleMinutesInput = $state(String(vaultIdlePrefs.minutes));
+	// Il valore persistito NON è noto quando il body di questo script gira: vaultIdlePrefs lo
+	// legge in loadForUser(), chiamata da un $effect in routes/+layout.svelte, e gli effect
+	// girano solo al flush — cioè dopo. Fotografare qui `vaultIdlePrefs.minutes` dava quindi
+	// sempre il default di 30 dopo un ricaricamento della pagina (su navigazione SPA no, perché
+	// a quel punto l'effect era già girato: da qui l'apparente intermittenza del bug), e il
+	// salvataggio successivo riscriveva quel 30 sopra la scelta vera dell'utente.
+	//
+	// Il campo quindi non fotografa: segue lo store finché l'utente non ha scritto di suo
+	// (`idleMinutesDirty`). Dopo un salvataggio riuscito torna a seguirlo, così resta allineato
+	// anche se un'altra scheda o un cambio di account cambiano la preferenza sotto i piedi.
+	let idleMinutesDirty = $state(false);
+	let idleMinutesTyped = $state('');
+	const idleMinutesInput = $derived(
+		idleMinutesDirty ? idleMinutesTyped : String(vaultIdlePrefs.minutes)
+	);
 	let idleMessaggio = $state<string | null>(null);
 
 	function salvaIdleTimeout(e: SubmitEvent) {
@@ -54,7 +68,7 @@
 			return;
 		}
 		vaultIdlePrefs.setMinutes(Math.floor(n));
-		idleMinutesInput = String(vaultIdlePrefs.minutes);
+		idleMinutesDirty = false;
 		idleMessaggio = 'Salvato.';
 	}
 
@@ -181,16 +195,29 @@
 			</CardDescription>
 		</CardHeader>
 		<CardContent>
+			<!-- Il modulo compare solo quando la preferenza dell'utente è stata davvero letta: il
+			     valore vero arriva al primo flush degli effect (routes/+layout.svelte), quindi
+			     questo ramo in pratica non si vede mai — ma evita che un click velocissimo su
+			     "Salva" scriva il default sopra la scelta dell'utente. -->
+			{#if !vaultIdlePrefs.loaded}
+				<p class="text-sm text-muted-foreground">Caricamento in corso…</p>
+			{:else}
 			<form class="flex flex-col gap-3 sm:flex-row sm:items-end" onsubmit={salvaIdleTimeout}>
 				<div class="flex flex-col gap-1.5">
 					<Label for="idle-timeout-minuti">Minuti di inattività</Label>
+					<!-- value + oninput invece di bind:value: il campo segue lo store finché l'utente
+					     non scrive, e `bind:` non può scrivere dentro un $derived. -->
 					<Input
 						id="idle-timeout-minuti"
 						type="number"
 						min="1"
 						step="1"
 						class="w-32"
-						bind:value={idleMinutesInput}
+						value={idleMinutesInput}
+						oninput={(e: Event) => {
+							idleMinutesDirty = true;
+							idleMinutesTyped = (e.currentTarget as HTMLInputElement).value;
+						}}
 					/>
 				</div>
 				<Button type="submit" size="sm">Salva</Button>
@@ -198,6 +225,7 @@
 					<p class="text-sm text-muted-foreground">{idleMessaggio}</p>
 				{/if}
 			</form>
+			{/if}
 		</CardContent>
 	</Card>
 
