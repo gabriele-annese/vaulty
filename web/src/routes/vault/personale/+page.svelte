@@ -44,6 +44,23 @@
 	import StatePanel from '#lib/components/vantage/state-panel.svelte';
 	import FolderDialog, { type ParentOption } from '#lib/components/vault/folder-dialog.svelte';
 	import BrowseEntry from '#lib/components/vault/browse-entry.svelte';
+	import CsvImportDialog, { type ImportOptions } from '#lib/components/vault/csv-import-dialog.svelte';
+	import CsvExportDialog from '#lib/components/vault/csv-export-dialog.svelte';
+	import ShareDialog from '#lib/components/vault/share-dialog.svelte';
+	import SelectionBar from '#lib/components/vault/selection-bar.svelte';
+	import {
+		collectCredentials,
+		downloadCsv,
+		duplicateKey,
+		exportCredentialsCsv,
+		exportFileName,
+		folderNameResolver,
+		importCredentials,
+		type ImportOutcome
+	} from '#lib/vault/csv-flow.ts';
+	import { credentialsToCsv } from '#lib/csv/credentials.ts';
+	import type { CredentialDraft } from '#lib/csv/credentials.ts';
+	import { toast } from 'svelte-sonner';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 
 	const BASE = '/api/vault/personal';
@@ -350,6 +367,186 @@
 		}
 	}
 
+	// ------------------------------------------- condivisione e selezione ----
+	let shareOpen = $state(false);
+	let shareItems = $state<VaultItemContent[]>([]);
+	let selectionMode = $state(false);
+	let selectedIds = new SvelteSet<string>();
+	let selectionBusy = $state(false);
+
+	/** Le voci attualmente selezionate, nell'ordine in cui compaiono nell'elenco. */
+	const selectedEntries = $derived(entries.filter((e) => selectedIds.has(e.item.id)));
+	const selectedCredentialCount = $derived(
+		selectedEntries.filter((e) => e.type === 'credential').length
+	);
+
+	function toggleSelectionMode() {
+		selectionMode = !selectionMode;
+		if (!selectionMode) selectedIds.clear();
+	}
+
+	function toggleSelected(entry: ListEntry) {
+		if (selectedIds.has(entry.item.id)) selectedIds.delete(entry.item.id);
+		else selectedIds.add(entry.item.id);
+	}
+
+	/** Condivide un solo elemento, dal dettaglio o dalla sua riga. */
+	async function openShare(entry: ListEntry) {
+		loadError = null;
+		try {
+			shareItems = [await decryptEditable(entry.item)];
+			shareOpen = true;
+		} catch (err) {
+			console.error('vault personale: lettura per condivisione fallita', entry.item.id, err);
+			loadError = 'Non è stato possibile leggere questo elemento per condividerlo.';
+		}
+	}
+
+	/** Condivide tutte le voci selezionate in un unico link. */
+	async function shareSelected() {
+		selectionBusy = true;
+		loadError = null;
+		try {
+			const contents: VaultItemContent[] = [];
+			for (const entry of selectedEntries) {
+				contents.push(await decryptEditable(entry.item));
+			}
+			shareItems = contents;
+			shareOpen = true;
+		} catch (err) {
+			console.error('vault personale: lettura della selezione fallita', err);
+			loadError = 'Non è stato possibile leggere tutti gli elementi selezionati.';
+		} finally {
+			selectionBusy = false;
+		}
+	}
+
+	/** Esporta in CSV le sole credenziali selezionate, senza passare dalla riverifica. */
+	async function exportSelectedCsv() {
+		selectionBusy = true;
+		try {
+			// Nessuna passphrase richiesta qui: l'utente ha appena selezionato a mano queste
+			// voci una per una, il che è già un'azione deliberata — la riverifica protegge
+			// l'export in blocco dell'INTERO vault da una sessione lasciata aperta, non la
+			// scelta puntuale di tre credenziali che si stanno guardando in quel momento.
+			const { credentials, failed } = await collectCredentials(selectedEntries, decryptEditable);
+			if (credentials.length === 0) {
+				toast.error('Nessuna credenziale leggibile fra quelle selezionate.');
+				return;
+			}
+			downloadCsv(exportFileName(), credentialsToCsv(credentials, folderNameResolver(folderTree)));
+			if (failed > 0) {
+				toast.error(
+					failed === 1
+						? 'Una credenziale selezionata non è stata inclusa: non è stato possibile decifrarla.'
+						: `${failed} credenziali selezionate non sono state incluse: non è stato possibile decifrarle.`
+				);
+				return;
+			}
+			toast.success(
+				credentials.length === 1 ? 'Esportata 1 credenziale.' : `Esportate ${credentials.length} credenziali.`
+			);
+		} finally {
+			selectionBusy = false;
+		}
+	}
+
+	/**
+	 * Condivide l'elemento aperto nel dettaglio. Il contenuto è già decifrato lì dentro
+	 * (viewContent): non serve rileggerlo dal vault, e il dettaglio si chiude per non lasciare
+	 * due dialoghi sovrapposti.
+	 */
+	function shareFromView() {
+		// viewContent è un EditableItemContent: il registro cartelle non può finirci dentro
+		// (decryptEditable lo rifiuta), quindi basta il controllo sul null.
+		if (viewContent === null) return;
+		shareItems = [viewContent];
+		closeView();
+		shareOpen = true;
+	}
+
+	function closeShare() {
+		shareOpen = false;
+		// I contenuti in chiaro non restano in memoria più a lungo della schermata che li usa.
+		shareItems = [];
+	}
+
+	// ---------------------------------------------------------- CSV (D40) ----
+	let importOpen = $state(false);
+	let exportOpen = $state(false);
+
+	/**
+	 * Chiavi delle credenziali già nel vault, per il controllo dei duplicati dell'import.
+	 * Costruita dai soli metadati già in memoria (titolo) più i campi che servono: username e
+	 * url NON sono in ListEntry, quindi vanno letti decifrando. Lo facciamo una volta sola
+	 * all'avvio dell'import, non a ogni riga.
+	 */
+	async function existingCredentialKeys(): Promise<Set<string>> {
+		const keys = new Set<string>();
+		for (const entry of entries) {
+			if (entry.type !== 'credential' || entry.broken) continue;
+			try {
+				const content = await decryptEditable(entry.item);
+				if (content.t === 'credential') keys.add(duplicateKey(content));
+			} catch {
+				// Illeggibile: non possiamo confrontarlo, quindi non blocca nessun import.
+			}
+		}
+		return keys;
+	}
+
+	async function runImport(
+		drafts: CredentialDraft[],
+		options: ImportOptions,
+		onProgress: (done: number, total: number) => void
+	): Promise<ImportOutcome> {
+		if (vaultId === null || keyVersion === null) throw new Error('vault non ancora pronto');
+		const vid = vaultId;
+		const kv = keyVersion;
+		const existing = options.skipDuplicates ? await existingCredentialKeys() : new Set<string>();
+
+		const outcome = await importCredentials({
+			drafts,
+			destinationFolderId: options.destinationFolderId,
+			useCsvFolders: options.useCsvFolders,
+			skipDuplicates: options.skipDuplicates,
+			existing,
+			tree: folderTree,
+			save: async (content) => {
+				const bytes = encodeItemContent(content);
+				await createItemWithRealId(BASE, kv, (itemId) =>
+					encryptItem(bytes, vaultKeys.personalVaultKey!, { vaultId: vid, itemId, keyVersion: kv })
+				);
+			},
+			saveTree: saveFolderTree,
+			// Il timeout di inattività può scattare durante un import lungo: da lì in poi ogni
+			// cifratura fallirebbe, quindi il ciclo si ferma invece di accumulare errori.
+			stillUnlocked: () => vaultKeys.isUnlocked && vaultKeys.personalVaultKey !== null,
+			onProgress
+		});
+
+		await load();
+		return outcome;
+	}
+
+	async function runExport() {
+		const { credentials, failed } = await exportCredentialsCsv(entries, folderTree, decryptEditable);
+		if (failed > 0) {
+			toast.error(
+				failed === 1
+					? 'Una credenziale non è stata inclusa: non è stato possibile decifrarla.'
+					: `${failed} credenziali non sono state incluse: non è stato possibile decifrarle.`
+			);
+			return;
+		}
+		toast.success(
+			credentials.length === 1 ? 'Esportata 1 credenziale.' : `Esportate ${credentials.length} credenziali.`
+		);
+	}
+
+	const credentialCount = $derived(entries.filter((e) => e.type === 'credential' && !e.broken).length);
+	const nonCredentialCount = $derived(entries.filter((e) => e.type !== 'credential').length);
+
 	function folderOptionsExcluding(excludeId: string | null): ParentOption[] {
 		const excluded = excludeId === null ? new Set<string>() : descendantIds(folderTree, excludeId);
 		return [
@@ -484,8 +681,23 @@
 		{breadcrumb}
 		onNavigate={navigateFolder}
 		onNewFolder={openNewFolder}
+		onImportCsv={() => (importOpen = true)}
+		onExportCsv={() => (exportOpen = true)}
+		onToggleSelection={toggleSelectionMode}
+		{selectionMode}
 		resultCount={browsed.length}
 	/>
+
+	{#if selectionMode}
+		<SelectionBar
+			count={selectedEntries.length}
+			credentialCount={selectedCredentialCount}
+			busy={selectionBusy}
+			onShare={shareSelected}
+			onExportCsv={exportSelectedCsv}
+			onClear={() => selectedIds.clear()}
+		/>
+	{/if}
 
 	{#if loadError}
 		<Alert variant="destructive"><AlertDescription>{loadError}</AlertDescription></Alert>
@@ -520,6 +732,10 @@
 						onDeleteItem={askDelete}
 						onRenameFolder={openRenameFolder}
 						onDeleteFolder={askDeleteFolder}
+						onShareItem={openShare}
+						selectable={selectionMode}
+						selected={entry.kind === 'item' && selectedIds.has(entry.entry.item.id)}
+						onToggleSelect={toggleSelected}
 					/>
 				{/each}
 			</ul>
@@ -536,11 +752,37 @@
 					onDeleteItem={askDelete}
 					onRenameFolder={openRenameFolder}
 					onDeleteFolder={askDeleteFolder}
+					onShareItem={openShare}
+					selectable={selectionMode}
+					selected={entry.kind === 'item' && selectedIds.has(entry.entry.item.id)}
+					onToggleSelect={toggleSelected}
 				/>
 			{/each}
 		</div>
 	{/if}
 </div>
+
+<ShareDialog bind:open={shareOpen} items={shareItems} onClose={closeShare} />
+
+<CsvImportDialog
+	bind:open={importOpen}
+	folderOptions={[
+		// Stessa lista del selettore cartella, con la prima voce riformulata: qui non si
+		// "naviga fra tutti", si sceglie dove far finire le credenziali importate.
+		{ id: null, label: 'Nessuna cartella (livello superiore)' },
+		...folderOptionsExcluding(null).slice(1)
+	]}
+	onImport={runImport}
+	onClose={() => (importOpen = false)}
+/>
+
+<CsvExportDialog
+	bind:open={exportOpen}
+	{credentialCount}
+	excludedCount={nonCredentialCount}
+	onConfirm={runExport}
+	onClose={() => (exportOpen = false)}
+/>
 
 <ItemForm
 	bind:open={formOpen}
@@ -593,5 +835,6 @@
 	fileUrl={viewFileUrl}
 	error={viewError}
 	pathLabel={viewPathLabel}
+	onShare={shareFromView}
 	onClose={closeView}
 />

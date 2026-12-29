@@ -315,3 +315,114 @@ Richiesta dell'utente a redesign concluso. Dettaglio e motivazioni in D31.
 Verificato: `svelte-check` 0 errori, 159 test unitari, Playwright 11/11, `go vet`,
 `make build`, Floor di Hallmark ancora 0 FAIL. A 360px e 1280px nessuno scroll orizzontale
 su entrambe le pagine nuove.
+
+## 2026-12-29 — Scroll orizzontale corretto, import/export CSV, condivisione dal vault
+
+Richiesta dell'utente: un bug (lo scroll orizzontale nel dettaglio di una credenziale con URL
+lungo) più tre funzionalità. Motivazioni e alternative in D39, D40, D41.
+
+### Il bug
+
+- Causa **misurata**, non dedotta: `Dialog.Content` era un `grid` senza
+  `grid-template-columns`, e la min-content contribution di un testo `white-space: nowrap`
+  (cioè di qualunque campo con `truncate`) gonfiava la traccia `auto` fino alla larghezza
+  intera dell'URL — 448px di contenitore contro 1071px di contenuto.
+- Una riga risolve tutti i dialoghi: `grid-cols-[minmax(0,1fr)]`. Nel dettaglio, `wrap-anywhere`
+  al posto di `truncate`, e la maschera della password non rivela più la propria lunghezza.
+- Il dettaglio si allarga su desktop (`sm:max-w-lg lg:max-w-2xl`), che era la seconda metà
+  della richiesta.
+
+### Le tre funzionalità
+
+- **Import CSV**: sette formati riconosciuti dall'intestazione (Chrome/Edge/Brave, Firefox,
+  Bitwarden, LastPass, KeePass, 1Password, Vaulty) più mappatura manuale per qualunque altro
+  file. Parser RFC 4180 scritto in casa, nessuna dipendenza dentro il perimetro zero-knowledge.
+- **Export CSV**: formato Chrome più `folder,tags` in coda, quindi ri-importabile sia in un
+  browser sia in Vaulty. Richiede di riscrivere la passphrase (verifica Argon2id vera).
+- **Condivisione dal vault**: dal dettaglio, dalla riga, o su una selezione multipla. Chi
+  riceve legge la credenziale strutturata, la scarica in CSV, e — se ha una sessione — la salva
+  nel proprio vault.
+
+### Verificato
+
+- `svelte-check` 0 errori; 242 test unitari (erano 159); Playwright 30/30 (erano 11);
+  `go vet` pulito, suite Go invariata e verde; `make build` completo.
+- I due nuovi test vector di `FORMAT.md` sono riprodotti **byte per byte** dall'implementazione
+  Go indipendente di `internal/cryptofmt`: è la prova che l'involucro `v1.` non è cambiato.
+- Il test di regressione sull'overflow è stato verificato **fallire sul codice pre-fix**
+  (scrollWidth 2444 contro clientWidth 672) e passare dopo, a 1280px e a 360px.
+- **Giro completo in un browser reale**, contro `make build` servito con la CSP di produzione e
+  lo stack `deploy/compose.dev.yml`: login Keycloak → import di un CSV di Chrome con URL lungo,
+  virgole dentro le note e 3 righe → apertura del dettaglio (nessuna barra orizzontale, URL
+  leggibile per intero) → condivisione → apertura del link → salvataggio nel vault di chi
+  riceve → export CSV. Zero violazioni CSP (`securitypolicyviolation` in ascolto, elenco vuoto).
+- Controllato su Postgres reale: `vault_items` contiene **solo** blob `vi1.…`, zero occorrenze
+  di qualunque password, nome utente o titolo in chiaro.
+- Seconda apertura dello stesso link: sempre "non più disponibile". La garanzia di lettura unica
+  non è stata toccata.
+
+### Limiti noti
+
+- Il titolo di un elemento **testo** non sopravvive a una condivisione: `{t:'text'}` ha il solo
+  campo `d` e aggiungergliene uno romperebbe i test vector già congelati. Chi lo salva nel
+  proprio vault ne riceve uno ricavato dalla prima riga. Dichiarato in `docs/FORMAT.md`.
+- I **codici TOTP** dei CSV di Bitwarden/LastPass non vengono importati (Vaulty non ha il 2FA):
+  la colonna compare fra quelle dichiarate ignorate, mai scartata in silenzio.
+- L'import ricostruisce le cartelle **piatte**: una colonna `folder` che non corrisponde a un
+  percorso esistente diventa una cartella di primo livello, non una gerarchia indovinata.
+- `vault/aziendale/+page.svelte` resta il monolite già a verbale: questo lavoro gli ha aggiunto
+  il cablaggio di CSV e condivisione, senza separarlo.
+
+## 2026-12-29 (seguito) — Conteggio ricorsivo delle cartelle, e il vault creabile da un link
+
+Due difetti trovati dall'utente provando il lavoro precedente. Motivazioni in D42 e D43.
+
+- **Conteggio delle cartelle ricorsivo.** Era limitato ai figli diretti, e una cartella che
+  conteneva solo una sottocartella piena si dichiarava vuota. Calcolato ora in una passata sola
+  per chiamata di `browse()`, risalendo la catena dei genitori di ogni elemento. Il
+  comportamento precedente era codificato in un test con quel nome: riscritto, non aggirato.
+  Restano deliberatamente diretti i conteggi del dialogo di eliminazione, perché l'appiattimento
+  sposta solo i figli di un livello.
+- **Creare il vault dalla pagina di un link.** Chi aveva un account ma nessun vault finiva in un
+  vicolo cieco, dopo aver già consumato un link a lettura unica. Il controllo dell'identità si
+  fa ora prima del modulo, e chi non ha un vault vede come crearlo — con le stesse garanzie del
+  primo accesso (conferma della passphrase, soglia minima, avviso sull'irrecuperabilità).
+  `createIdentityAndUnlock` estratta in `#lib/vault/unlock.ts` e condivisa con il gate.
+- Correzione di passaggio: la vista a griglia scriveva "1 elementi".
+
+### Verificato
+
+- `svelte-check` 0 errori; 247 test unitari (erano 242); Playwright 33/33 (erano 30);
+  `go vet` e suite Go invariate e verdi; `make build`.
+- I quattro nuovi test sul conteggio sono stati verificati **fallire sul codice precedente**,
+  incluso il caso esatto segnalato (cartella con solo una sottocartella piena: diceva 0).
+- Il refactoring del gate è coperto dai quattro spec e2e che passano dal primo accesso con
+  cifratura vera.
+
+- **Giro completo in un browser reale**, contro il binario servito con la CSP di produzione e
+  lo stack `deploy/compose.dev.yml`. I dati di sviluppo sono stati azzerati prima (identità,
+  vault ed elementi — su richiesta esplicita dell'utente, che ha accettato la perdita dei
+  propri vault di prova), perché servivano due utenti senza vault:
+  - `Cartella1 > Cartella2 > credenziale`: Cartella1 dice ora **1** (prima **0**), sia come
+    "Cartella1 (1) · 1 voce" in lista sia come "1 elemento" in griglia, singolare compreso.
+  - Il dialogo di eliminazione su Cartella1 continua a dire **"0 elementi e 1 sottocartelle"**:
+    il conteggio ricorsivo non lo ha contagiato, ed è il numero onesto di ciò che verrà spostato.
+  - `alice` tornata al primo accesso ha esercitato dal vivo il `submitCreate` rifattorizzato.
+  - `bob`, con account ma senza vault, ha aperto un link di `alice` e visto il pannello **"Non
+    hai ancora un vault"** invece di un errore; passphrase troppo corta e passphrase non
+    coincidenti rifiutate; creato il vault, la credenziale è comparsa davvero nel suo vault e si
+    riapre con la passphrase appena scelta.
+  - Zero violazioni CSP su tutti i percorsi nuovi (`securitypolicyviolation` in ascolto).
+  - Postgres: 3 elementi, tutti `vi1.`, zero occorrenze di contenuto in chiaro.
+
+- **Un test instabile trovato e corretto** mentre si verificava: *"creato il vault dal link, la
+  credenziale finisce davvero dentro"* falliva circa 2 volte su 10. Non un difetto del prodotto
+  ma del test, che apriva l'elemento e cercava subito il nome utente — mentre il dialogo stava
+  ancora decifrando. Ora attende prima il dialogo, come fanno gli altri test del file. Verificato
+  con 8 esecuzioni consecutive della suite intera: 33/33 ogni volta.
+
+### Limiti noti
+
+- Il dialogo di eliminazione cartella scrive **"1 sottocartelle"**: stesso difetto di singolare
+  già corretto nella vista a griglia, ma in un punto non toccato da questo lavoro. Non corretto
+  per non allargare l'ambito; vale un intervento a sé.

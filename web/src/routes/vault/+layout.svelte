@@ -9,17 +9,18 @@
 	// deliberatamente fuori da questo gate: non tutti gli utenti sono membri aziendali, e
 	// forzare quella chiamata di rete anche per chi non lo è non avrebbe senso — accade
 	// lazy, dentro routes/vault/aziendale/ (Task D), quando e se l'utente ci entra.
-	import {
-		decryptPrivateKey,
-		encryptPrivateKey,
-		generateIdentityKeyPair,
-		unwrapVaultKey,
-		wrapVaultKey
-	} from '#lib/crypto/vault.ts';
-	import { b64urlDecode, b64urlEncode, DecryptionError, generateKey } from '#lib/crypto/crypto.ts';
 	import { vaultKeys } from '#lib/state/vault-keys.svelte.ts';
-	import { getIdentity, putIdentity } from '#lib/api/identity.ts';
-	import { getPersonalKey, getPersonalVaultStatus, putPersonalKey } from '#lib/api/vault-personal.ts';
+	import { getIdentity } from '#lib/api/identity.ts';
+	// Creazione e sblocco veri (con l'ordine vincolante di D36) vivono in
+	// #lib/vault/unlock.ts: sono condivisi con /s/[id], dove "Salva nel mio vault" deve
+	// poter sia sbloccare sia creare un vault, pur stando fuori da questo gate.
+	import {
+		createIdentityAndUnlock,
+		MIN_PASSPHRASE_LENGTH,
+		NoIdentityError,
+		unlockWithPassphrase,
+		WrongPassphraseError
+	} from '#lib/vault/unlock.ts';
 	import Ticks from '#lib/components/vantage/ticks.svelte';
 	import LiveDot from '#lib/components/vantage/live-dot.svelte';
 	import { Button } from '#lib/components/ui/button/index.ts';
@@ -43,11 +44,6 @@
 	// Form "sblocco" (identità già impostata: serve solo la passphrase per decifrarla).
 	let unlockPassphrase = $state('');
 
-	// Non un misuratore di robustezza complesso, solo una soglia minima ragionevole: il
-	// vero bene protetto è la chiave privata (vedi VAULT_FORMAT.md, parametri Argon2id),
-	// una soglia di lunghezza è già un buon filtro contro gli errori più comuni.
-	const MIN_PASSPHRASE_LENGTH = 12;
-
 	// Se il vault è già sbloccato (es. il componente si rimonta restando nella sottoalbero
 	// /vault) non ha senso rifare la verifica dell'identità: {@render children()} sotto la
 	// mostra comunque, a prescindere da `phase`.
@@ -66,34 +62,6 @@
 		}
 	}
 
-	/**
-	 * Dopo aver ottenuto la chiave privata (appena generata o appena decifrata), risolve la
-	 * chiave del vault personale: se non è mai stata inizializzata (key_version 0 — vedi
-	 * getPersonalVaultStatus) la genera e la mette al sicuro per l'utente stesso, altrimenti
-	 * recupera e decifra la propria copia già salvata. Condiviso dai due rami del gate
-	 * (primo accesso e sblocco) perché la logica è identica — il caso "key_version 0" è il
-	 * percorso comune al primo accesso, ma resta possibile anche dopo (es. una race tra due
-	 * tab allo stesso primissimo sblocco), quindi lo gestiamo qui una volta per tutte.
-	 */
-	async function ensurePersonalVaultKey(privateKey: Uint8Array, publicKey: Uint8Array) {
-		const status = await getPersonalVaultStatus();
-		if (status.keyVersion === 0) {
-			const newVaultKey = generateKey();
-			const wrapped = await wrapVaultKey(newVaultKey, publicKey);
-			await putPersonalKey(wrapped);
-			vaultKeys.personalVaultKey = newVaultKey;
-			return;
-		}
-		const k = await getPersonalKey();
-		if (k) {
-			vaultKeys.personalVaultKey = await unwrapVaultKey(k.wrappedKey, privateKey);
-		}
-		// k === null con key_version > 0 non dovrebbe succedere (anomalia server-side, vedi
-		// il commento su getPersonalKey in internal/vault/personal.go): non blocchiamo lo
-		// sblocco per questo, la pagina del vault personale mostrerà semplicemente che non
-		// può leggere nulla — non è compito di questo gate inventare un recupero.
-	}
-
 	async function submitCreate() {
 		errorMsg = null;
 		if (newPassphrase.length < MIN_PASSPHRASE_LENGTH) {
@@ -106,25 +74,7 @@
 		}
 		busy = true;
 		try {
-			const { publicKey, privateKey } = await generateIdentityKeyPair();
-			const pk1 = await encryptPrivateKey(privateKey, newPassphrase);
-			await putIdentity(b64urlEncode(publicKey), pk1);
-			// BUG corretto qui (segnalato dall'utente: "appena creo la passphrase non
-			// riesco a creare nulla, dopo un refresh funziona"): vaultKeys.isUnlocked
-			// dipende SOLO da identityPrivateKey (vedi vault-keys.svelte.ts) — se lo
-			// impostassimo PRIMA di ensurePersonalVaultKey, {@render children()} monterebbe
-			// subito routes/vault/personale/+page.svelte, il cui onMount chiama GET
-			// /api/vault/personal in corsa con la PUT di bootstrap della chiave fatta qui
-			// sotto. Se quella GET vince la corsa, la pagina figlia mette in cache per
-			// sempre key_version=0 (letto una sola volta in onMount, mai più aggiornato),
-			// e ogni creazione fallisce silenziosamente finché non si ricarica la pagina.
-			// Impostando identityPrivateKey/PublicKey solo DOPO che ensurePersonalVaultKey
-			// è completamente risolta, la pagina figlia non monta finché la chiave del
-			// vault personale non esiste già lato server: la sua GET vede sempre la
-			// versione corretta, mai più la corsa.
-			await ensurePersonalVaultKey(privateKey, publicKey);
-			vaultKeys.identityPrivateKey = privateKey;
-			vaultKeys.identityPublicKey = publicKey;
+			await createIdentityAndUnlock(newPassphrase);
 			newPassphrase = '';
 			newPassphraseConfirm = '';
 		} catch (err) {
@@ -140,32 +90,19 @@
 		errorMsg = null;
 		busy = true;
 		try {
-			const identity = await getIdentity();
-			if (!identity) {
+			await unlockWithPassphrase(unlockPassphrase);
+			unlockPassphrase = '';
+		} catch (err) {
+			if (err instanceof WrongPassphraseError) {
+				errorMsg = 'Passphrase errata.';
+				return;
+			}
+			if (err instanceof NoIdentityError) {
 				// Sparita tra il controllo iniziale e ora (caso limite): ripartiamo da capo
 				// invece di procedere con dati inconsistenti.
 				await checkIdentity();
 				return;
 			}
-			let privateKey: Uint8Array;
-			try {
-				privateKey = await decryptPrivateKey(identity.encryptedPrivateKey, unlockPassphrase);
-			} catch (err) {
-				if (err instanceof DecryptionError) {
-					errorMsg = 'Passphrase errata.';
-					return;
-				}
-				throw err;
-			}
-			const publicKey = b64urlDecode(identity.publicKey);
-			// Stesso ordine, stesso motivo del ramo "create" sopra: isUnlocked non deve
-			// diventare vero (montando le pagine figlie) prima che ensurePersonalVaultKey
-			// sia completamente risolta.
-			await ensurePersonalVaultKey(privateKey, publicKey);
-			vaultKeys.identityPrivateKey = privateKey;
-			vaultKeys.identityPublicKey = publicKey;
-			unlockPassphrase = '';
-		} catch (err) {
 			console.error('gate del vault: sblocco fallito', err);
 			errorMsg = 'Non è stato possibile sbloccare il vault. Riprova più tardi.';
 			vaultKeys.lock();

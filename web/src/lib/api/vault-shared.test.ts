@@ -8,6 +8,7 @@ vi.mock('#lib/state/session.svelte.ts', () => ({
 	session: { user: { csrf_token: 'csrf-test-token' } as { csrf_token: string } | null }
 }));
 
+import { InvalidPayloadError } from '#lib/crypto/crypto.ts';
 import { session } from '#lib/state/session.svelte.ts';
 import {
 	createItem,
@@ -325,5 +326,87 @@ describe('CRUD elementi (fetch mockata)', () => {
 		const [, init] = vi.mocked(fetch).mock.calls[0];
 		expect(init?.headers).toMatchObject({ 'X-Vaulty-CSRF': '' });
 		session.user = original;
+	});
+});
+
+// --- D40: campo `note` opzionale sulle credenziali (import/export CSV) ---------------
+describe('credenziale con nota', () => {
+	it('fa il giro completo conservando la nota', () => {
+		const content: VaultItemContent = {
+			t: 'credential',
+			title: 'Posta',
+			username: 'mario',
+			password: 'segreta',
+			url: 'https://esempio.it',
+			note: 'Domanda di sicurezza: il nome del gatto'
+		};
+		expect(decodeItemContent(encodeItemContent(content))).toEqual(content);
+	});
+
+	it('una credenziale senza nota produce gli stessi byte di prima: nessun campo in più', () => {
+		const senzaNota: VaultItemContent = {
+			t: 'credential',
+			title: 'Posta',
+			username: 'mario',
+			password: 'segreta',
+			url: 'https://esempio.it'
+		};
+		const json = new TextDecoder().decode(encodeItemContent(senzaNota));
+		expect(json).toBe('{"t":"credential","title":"Posta","username":"mario","password":"segreta","url":"https://esempio.it"}');
+		expect(json).not.toContain('note');
+	});
+
+	it('una nota vuota non finisce nel ciphertext', () => {
+		const json = new TextDecoder().decode(
+			encodeItemContent({
+				t: 'credential',
+				title: 'x',
+				username: '',
+				password: 'p',
+				url: '',
+				note: ''
+			})
+		);
+		expect(json).not.toContain('note');
+	});
+
+	it('la nota sta fra url e folderId, nell’ordine fisso dei campi', () => {
+		const json = new TextDecoder().decode(
+			encodeItemContent({
+				t: 'credential',
+				title: 'x',
+				username: 'u',
+				password: 'p',
+				url: 'https://esempio.it',
+				note: 'n',
+				folderId: 'f1',
+				tags: ['a']
+			})
+		);
+		expect(json).toBe(
+			'{"t":"credential","title":"x","username":"u","password":"p","url":"https://esempio.it","note":"n","folderId":"f1","tags":["a"]}'
+		);
+	});
+
+	it('legge una credenziale vecchia, salvata prima che la nota esistesse', () => {
+		const vecchia = new TextEncoder().encode(
+			'{"t":"credential","title":"Posta","username":"mario","password":"segreta","url":"https://esempio.it"}'
+		);
+		const decoded = decodeItemContent(vecchia);
+		expect(decoded).toEqual({
+			t: 'credential',
+			title: 'Posta',
+			username: 'mario',
+			password: 'segreta',
+			url: 'https://esempio.it'
+		});
+		expect('note' in decoded).toBe(false);
+	});
+
+	it('rifiuta una nota di tipo sbagliato invece di scartarla in silenzio', () => {
+		const rotta = new TextEncoder().encode(
+			'{"t":"credential","title":"x","username":"u","password":"p","url":"","note":42}'
+		);
+		expect(() => decodeItemContent(rotta)).toThrow(InvalidPayloadError);
 	});
 });

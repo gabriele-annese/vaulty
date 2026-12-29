@@ -23,7 +23,14 @@ export interface ListEntry {
 	broken: boolean;
 }
 
-/** Una voce da mostrare in lista o griglia: una cartella (da navigare) o un elemento. */
+/**
+ * Una voce da mostrare in lista o griglia: una cartella (da navigare) o un elemento.
+ *
+ * `itemCount` è **ricorsivo** (D42): conta gli elementi della cartella e di tutte le sue
+ * sottocartelle. Da non confondere con i conteggi del dialogo di eliminazione cartella nelle
+ * pagine del vault, che restano deliberatamente **diretti** perché l'appiattimento sposta solo
+ * i figli di un livello.
+ */
 export type BrowseEntry =
 	| { kind: 'folder'; node: FolderNode; itemCount: number }
 	| { kind: 'item'; entry: ListEntry; pathLabel?: string };
@@ -47,6 +54,40 @@ export interface BrowseParams {
 function matchesTags(entry: ListEntry, selectedTags: Set<string>): boolean {
 	if (selectedTags.size === 0) return true;
 	return entry.tags.some((t) => selectedTags.has(t));
+}
+
+/**
+ * Conteggio degli elementi per cartella, **ricorsivo**: una cartella conta anche ciò che sta
+ * nelle sue sottocartelle, a qualunque profondità (D42). Una cartella che contiene qualcosa non
+ * deve dichiararsi vuota solo perché quel qualcosa è un livello più in giù.
+ *
+ * Calcolato una volta sola per chiamata di `browse()` invece che dentro il `.map` delle
+ * cartelle: si risale la catena dei genitori di OGNI elemento incrementando ciascun antenato,
+ * quindi O(elementi × profondità), contro O(cartelle × nodi × elementi) che costerebbe chiamare
+ * `descendantIds` per ogni cartella.
+ *
+ * Non chiama `folderPath` in ciclo — che pure fa la stessa risalita — perché quella ricostruisce
+ * la mappa id→nodo a ogni invocazione: qui la si costruisce una volta e si cammina. La
+ * protezione dai cicli è la stessa (`seen`), e serve davvero: `sanitizeFolderTree` li esclude,
+ * ma questo file riceve l'albero come parametro e non può darlo per scontato.
+ */
+function countsByFolder(tree: FolderNode[], entries: ListEntry[]): Map<string, number> {
+	const byId = new Map(tree.map((n) => [n.id, n]));
+	const counts = new Map<string, number>();
+
+	for (const entry of entries) {
+		const seen = new Set<string>();
+		let current = entry.folderId;
+		while (current !== null) {
+			if (seen.has(current)) break; // ciclo: ci siamo già passati
+			const node = byId.get(current);
+			if (!node) break; // riferimento rotto: la risalita si ferma dov'è arrivata
+			seen.add(current);
+			counts.set(current, (counts.get(current) ?? 0) + 1);
+			current = node.parentId;
+		}
+	}
+	return counts;
 }
 
 function sortEntries(a: BrowseEntry, b: BrowseEntry): number {
@@ -74,11 +115,14 @@ export function browse(params: BrowseParams): BrowseEntry[] {
 	const { entries, tree, currentFolderId, query, selectedTags } = params;
 	const q = query.trim().toLowerCase();
 
+	// Una sola passata per entrambi i rami: le cartelle mostrate cambiano, il conteggio no.
+	const counts = countsByFolder(tree, entries);
+
 	if (q === '') {
 		const folders: BrowseEntry[] = childrenOf(tree, currentFolderId).map((node) => ({
 			kind: 'folder',
 			node,
-			itemCount: entries.filter((e) => e.folderId === node.id).length
+			itemCount: counts.get(node.id) ?? 0
 		}));
 		const items: BrowseEntry[] = entries
 			.filter((e) => e.folderId === currentFolderId && matchesTags(e, selectedTags))
@@ -91,7 +135,7 @@ export function browse(params: BrowseParams): BrowseEntry[] {
 		.map((node) => ({
 			kind: 'folder',
 			node,
-			itemCount: entries.filter((e) => e.folderId === node.id).length
+			itemCount: counts.get(node.id) ?? 0
 		}));
 	const matchingItems: BrowseEntry[] = entries
 		.filter(

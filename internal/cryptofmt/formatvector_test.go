@@ -42,6 +42,18 @@ const (
 	vector2Plain   = `{"t":"text","d":"password: S3gr3t0!"}`
 	vector2Payload = "v1.AAECAwQFBgcICQoLPCCiOf_Htn71NbWnk41aV6Gm5keDDDAOXF3F1i4OcoF1II_e0saw2oymYcrbITfDbPAx6R8"
 
+	// Vettori 3 e 4: le varianti applicative nate con la condivisione diretta
+	// dal vault (D41) — una credenziale e una raccolta di più voci.
+	// L'INVOLUCRO NON CAMBIA: stesso prefisso "v1.", stesso AES-256-GCM,
+	// stessa AAD "vaulty/v1" — cambia solo il JSON che ci sta dentro, ed è
+	// esattamente ciò che questi due vettori dimostrano. Se avessero avuto
+	// bisogno di un involucro diverso, sarebbero stati un formato "v2".
+	vector3Plain   = `{"t":"credential","title":"Acme","username":"mario","password":"S3gr3t0!","url":"https://acme.example","note":""}`
+	vector3Payload = "v1.AAECAwQFBgcICQoLPCCiOf_HoWnoJfLlxYAZAaH6pUCZDzMZGl3HxH4EZZAtMtuPyrN8-RnBXdeq6klKhzZCoXimwqlM4EVrfMHPzKMPoQjgpRZAPniIG53jLNIa4r0WBhBpR9Kc_aEd3tz1qpUpisFj5Djwc0rXak8DXcdrQpRes0vMiU1IWBxSqpGW"
+
+	vector4Plain   = `{"t":"bundle","items":[{"t":"credential","title":"Acme","username":"mario","password":"S3gr3t0!","url":"https://acme.example","note":""},{"t":"text","d":"ciao"}]}`
+	vector4Payload = "v1.AAECAwQFBgcICQoLPCCiOf_HoG7jJfvuk8VaBPez6kfSQQQHGhPHvz8KctdldcCIxqB-uliGC4T8600a1Hsh7jezgfYd4ll8ao2Ug5Ue_Fi-sFQIc3aGTJ_ufZtP5bsGVFlxO86a7P8MwJiv59oslMhj8jj2aErCO08OUNsED87NoF37II87qKDKTGDUJmXkjvXpLiSaatUf4G62U4yXFxkz92i2fYsem73Lk87qZ0544IxsUOjcazNuFgk8TA"
+
 	// Dimensioni fisse del formato v1 (docs/FORMAT.md): nonce 12 byte,
 	// tag GCM 16 byte. Qualunque payload più corto di questo, dopo la
 	// decodifica base64url, non può nemmeno contenere nonce+tag, quindi
@@ -181,6 +193,8 @@ func TestVettoriCifratura(t *testing.T) {
 	}{
 		{"vettore1", vector1Plain, vector1Payload},
 		{"vettore2", vector2Plain, vector2Payload},
+		{"vettore3_credenziale", vector3Plain, vector3Payload},
+		{"vettore4_raccolta", vector4Plain, vector4Payload},
 	}
 
 	for _, c := range casi {
@@ -211,6 +225,8 @@ func TestVettoriDecifratura(t *testing.T) {
 	}{
 		{"vettore1", vector1Payload, vector1Plain},
 		{"vettore2", vector2Payload, vector2Plain},
+		{"vettore3_credenziale", vector3Payload, vector3Plain},
+		{"vettore4_raccolta", vector4Payload, vector4Plain},
 	}
 
 	for _, c := range casi {

@@ -209,3 +209,47 @@ Stato: `[ ]` da fare, `[~]` in corso, `[x]` fatto.
 
 - [x] **H — Verifica finale di fase** (owner: orchestratore)
   - `go build ./... && go vet ./... && gofmt -l . && go test -race -count=1 ./...` (con `VAULTY_TEST_POSTGRES_DSN` contro Postgres reale) e `cd web && npm test && npm run check && npm run e2e` rieseguiti per confermare che nessuna modifica di Fase 4/5 (nessuna tocca codice Go/TS, solo file Docker/CI/documentazione) abbia causato regressioni.
+
+## 2026-12-29 — Scroll orizzontale, CSV, condivisione dal vault (D39, D40, D41)
+
+- [x] **Scroll orizzontale nel dettaglio** — `grid-cols-[minmax(0,1fr)]` su `Dialog.Content`
+  (risolve ogni dialogo), `wrap-anywhere` sui valori del dettaglio, maschera password a
+  lunghezza fissa, dettaglio più largo su desktop. Regressione: `e2e/vault-dettaglio-overflow.spec.ts`,
+  verificata fallire sul codice pre-fix.
+- [x] **Fondamenta CSV** — `lib/csv/csv.ts` (RFC 4180, nessuna dipendenza) e
+  `lib/csv/credentials.ts` (rilevamento formati, mappatura colonne, traduzione da/verso
+  `VaultItemContent`). `note?` opzionale sulla variante credenziale.
+- [x] **Export CSV** — `csv-export-dialog.svelte` con riverifica reale della passphrase;
+  orchestrazione condivisa in `lib/vault/csv-flow.ts`.
+- [x] **Import CSV** — `csv-import-dialog.svelte` in tre passi; ciclo sequenziale con
+  avanzamento, duplicati, cartelle, interruzione pulita al blocco del vault.
+- [x] **Condivisione dal vault** — `{t:'credential'}` e `{t:'bundle'}` in `Plain`,
+  `share-dialog.svelte`, pulsante nel dettaglio e nella riga, selezione multipla con
+  `selection-bar.svelte`.
+- [x] **Lato destinatario** — `/s/[id]` rende credenziali e raccolte, scarica il CSV, e salva
+  nel vault (solo con sessione) riusando `lib/vault/unlock.ts`, estratto dal gate.
+- [x] **Documentazione** — `FORMAT.md` (due varianti + due test vector + casi negativi),
+  `VAULT_FORMAT.md` (`note?`), `DESIGN.md` (misure dei modali e la regola sulla traccia grid),
+  `DEBUG.md` (il bug dell'overflow), `API.md` (nessun endpoint nuovo), `DECISIONS.md` D39-D41,
+  `PROGRESS.md`.
+- [x] **Verifica finale** — `svelte-check` 0 errori, 242 test unitari, Playwright 30/30,
+  `go vet` + suite Go verdi, `make build`, e un giro completo in un browser reale contro la CSP
+  di produzione con lo stack Docker vero.
+
+## 2026-12-29 (seguito) — Conteggio cartelle e creazione del vault da un link (D42, D43)
+
+- [x] **Conteggio ricorsivo** — `countsByFolder` in `browse.ts`, usato da entrambe le modalità;
+  test riscritto + quattro casi nuovi (verificati fallire sul codice precedente); singolare
+  corretto nella vista a griglia.
+- [x] **Conteggi del dialogo di eliminazione lasciati diretti** — verificato che
+  `deleteFolderFlattenUp` sposta solo i figli di un livello.
+- [x] **`createIdentityAndUnlock` + `MIN_PASSPHRASE_LENGTH`** estratti in `lib/vault/unlock.ts`;
+  il gate di `/vault` delega.
+- [x] **Pannello "Non hai ancora un vault"** su `/s/[id]`, con controllo dell'identità prima del
+  modulo e creazione in un'azione sola.
+- [x] **E2E** — `mockUtenteSenzaVault` in `mocks.ts` e tre scenari nuovi in
+  `vault-condivisione.spec.ts`.
+- [x] **Documentazione** — D42, D43, `PROGRESS.md`, `TASKS.md`.
+- [x] **Verifica manuale nel browser** — eseguita contro la CSP di produzione dopo aver azzerato
+  i dati di sviluppo (autorizzato dall'utente): conteggio ricorsivo in lista e griglia, dialogo
+  di eliminazione rimasto diretto, e creazione del vault da `/s/[id]` con `bob`.

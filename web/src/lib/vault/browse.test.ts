@@ -71,7 +71,12 @@ describe('browse — modalità sfoglia (query vuota)', () => {
 		expect(result.some((e) => e.kind === 'folder' && e.node.id === 'clienti')).toBe(true);
 	});
 
-	it('il conteggio di una cartella conta solo gli elementi diretti', () => {
+	// D42: il conteggio è RICORSIVO. Fino a prima contava solo i figli diretti, e questo test
+	// asseriva `itemCount: 2` — scelta rovesciata su segnalazione dell'utente, perché una
+	// cartella che contiene qualcosa non deve dichiararsi vuota solo perché quel qualcosa sta
+	// un livello più in giù. La NAVIGAZIONE resta non ricorsiva (vedi il test qui sopra):
+	// cambia il numero, non cosa si vede entrando.
+	it('il conteggio di una cartella include gli elementi delle sottocartelle', () => {
 		const entries = [
 			entry({ item: item('1'), folderId: 'lavoro' }),
 			entry({ item: item('2'), folderId: 'lavoro' }),
@@ -79,7 +84,65 @@ describe('browse — modalità sfoglia (query vuota)', () => {
 		];
 		const result = browse({ entries, tree, currentFolderId: null, query: '', selectedTags: new Set() });
 		const lavoro = result.find((e) => e.kind === 'folder' && e.node.id === 'lavoro');
-		expect(lavoro).toMatchObject({ itemCount: 2 });
+		expect(lavoro).toMatchObject({ itemCount: 3 });
+	});
+
+	it('una cartella che contiene SOLO una sottocartella piena non si dichiara vuota', () => {
+		// Il caso esatto segnalato dall'utente: Cartella1 > Cartella2 > credenziale.
+		// Prima Cartella1 diceva 0.
+		const entries = [entry({ item: item('1'), folderId: 'clienti' })];
+		const result = browse({ entries, tree, currentFolderId: null, query: '', selectedTags: new Set() });
+		const lavoro = result.find((e) => e.kind === 'folder' && e.node.id === 'lavoro');
+		expect(lavoro).toMatchObject({ itemCount: 1 });
+	});
+
+	it('conta attraverso più livelli di profondità', () => {
+		const profondo: FolderNode[] = [
+			...tree,
+			{ id: 'acme', name: 'Acme', parentId: 'clienti' },
+			{ id: 'acme-2026', name: '2026', parentId: 'acme' }
+		];
+		const entries = [
+			entry({ item: item('1'), folderId: 'acme-2026' }),
+			entry({ item: item('2'), folderId: 'acme' })
+		];
+		const result = browse({
+			entries,
+			tree: profondo,
+			currentFolderId: null,
+			query: '',
+			selectedTags: new Set()
+		});
+		// Lavoro › Clienti › Acme › 2026: entrambi gli elementi risalgono fino a Lavoro.
+		expect(result.find((e) => e.kind === 'folder' && e.node.id === 'lavoro')).toMatchObject({
+			itemCount: 2
+		});
+	});
+
+	it('un elemento senza cartella non finisce nel conteggio di nessuna', () => {
+		const entries = [entry({ item: item('1'), folderId: null })];
+		const result = browse({ entries, tree, currentFolderId: null, query: '', selectedTags: new Set() });
+		expect(result.find((e) => e.kind === 'folder' && e.node.id === 'lavoro')).toMatchObject({
+			itemCount: 0
+		});
+	});
+
+	it('un albero con un ciclo non manda il conteggio in loop infinito', () => {
+		// sanitizeFolderTree esclude i cicli, ma browse() riceve l'albero come parametro e non
+		// può darlo per scontato: se la risalita non si fermasse, il test non terminerebbe.
+		const ciclico: FolderNode[] = [
+			{ id: 'a', name: 'A', parentId: 'b' },
+			{ id: 'b', name: 'B', parentId: 'a' }
+		];
+		const entries = [entry({ item: item('1'), folderId: 'a' })];
+		const result = browse({
+			entries,
+			tree: ciclico,
+			currentFolderId: null,
+			query: '',
+			selectedTags: new Set()
+		});
+		expect(result).toBeDefined();
 	});
 
 	it('il filtro per tag si applica agli elementi ma non nasconde le cartelle', () => {
@@ -114,6 +177,22 @@ describe('browse — modalità ricerca (query non vuota)', () => {
 		});
 		expect(result).toHaveLength(1);
 		expect(result[0]).toMatchObject({ kind: 'item', entry: { title: 'Password Wi-Fi' } });
+	});
+
+	it('anche in ricerca il conteggio di una cartella è ricorsivo', () => {
+		// Le due modalità condividono la stessa mappa dei conteggi: se divergessero, lo stesso
+		// numero cambierebbe a seconda di come ci si è arrivati.
+		const entries = [entry({ item: item('1'), folderId: 'clienti' })];
+		const result = browse({
+			entries,
+			tree,
+			currentFolderId: null,
+			query: 'lavoro',
+			selectedTags: new Set()
+		});
+		expect(result.find((e) => e.kind === 'folder' && e.node.id === 'lavoro')).toMatchObject({
+			itemCount: 1
+		});
 	});
 
 	it('la ricerca non distingue maiuscole/minuscole', () => {

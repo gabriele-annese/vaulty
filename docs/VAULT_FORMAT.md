@@ -172,9 +172,18 @@ una nuova variante `{t:'folders', tree}` (il registro delle cartelle di un vault
 elemento come un altro per questo involucro, invisibile come concetto al server); e di
 nuovo con D37 (`{t:'credential', title, username, password, url}`, una voce stile
 gestore di password — nome utente/password/URL di un sito, cifrati insieme come un
-elemento qualunque, nessuna cifratura aggiuntiva sulla password): nessun cambio di
-versione (`vi1.` resta invariato) in nessuno dei due casi, perché quello che cambia è
-solo il JSON applicativo dentro l'involucro, mai l'involucro stesso.
+elemento qualunque, nessuna cifratura aggiuntiva sulla password); e ancora con D40, che a
+quella variante ha aggiunto una `note` **opzionale** (`{t:'credential', …, note?}`):
+serviva all'import CSV, perché ogni browser e ogni gestore di password esporta una colonna
+note che senza quel campo si sarebbe persa in silenzio. Nessun cambio di versione (`vi1.`
+resta invariato) in nessuno dei tre casi, perché quello che cambia è solo il JSON
+applicativo dentro l'involucro, mai l'involucro stesso.
+
+La regola che rende sicura questa crescita è sempre la stessa: **un campo opzionale entra
+nel JSON solo se ha davvero un valore**. Una credenziale senza nota produce esattamente gli
+stessi byte che produceva prima che la nota esistesse — nessun `note:""` scritto nel
+ciphertext — e lo stesso vale per `folderId` e `tags`. È ciò che permette a un client
+aggiornato e a uno vecchio di leggere gli stessi elementi senza negoziare nulla.
 
 ## Rotazione della chiave di vault
 
