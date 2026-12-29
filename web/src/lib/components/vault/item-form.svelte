@@ -15,7 +15,8 @@
 <script lang="ts">
 	// Form di creazione/modifica di un elemento del vault: testo libero o file, stesso
 	// schema applicativo di D17 (.plan/DECISIONS.md), esteso con cartella/tag opzionali —
-	// {t:'text',title,d,folderId?,tags?} o {t:'file',title,n,m,d,folderId?,tags?}.
+	// {t:'text',title,d,folderId?,tags?}, {t:'file',title,n,m,d,folderId?,tags?} o
+	// {t:'credential',title,username,password,url,note?,folderId?,tags?}.
 	// Componente "muto" rispetto alla cifratura e al trasporto di rete: produce solo un
 	// VaultItemContent in chiaro e lo passa a onSubmit — cifrare (scegliendo l'ItemContext
 	// giusto) e salvare è compito del chiamante. Così lo stesso form è riutilizzabile sia
@@ -86,6 +87,7 @@
 	let password = $state('');
 	let showPassword = $state(false);
 	let url = $state('');
+	let note = $state('');
 	let folderId = $state<string | null>(null);
 	let tags = $state<string[]>([]);
 	let tagInput = $state('');
@@ -123,6 +125,7 @@
 		username = initial?.t === 'credential' ? initial.username : '';
 		password = initial?.t === 'credential' ? initial.password : '';
 		url = initial?.t === 'credential' ? initial.url : '';
+		note = initial?.t === 'credential' ? (initial.note ?? '') : '';
 		showPassword = false;
 		folderId = initial?.folderId ?? (mode === 'create' ? currentFolderId : null);
 		tags = initial?.tags ?? [];
@@ -223,6 +226,9 @@
 				username: username.trim(),
 				password,
 				url: url.trim(),
+				// Come folderId/tags: assente del tutto se vuota, così una credenziale senza
+				// nota resta byte-identica a una salvata prima che la nota esistesse (D40).
+				note: note.trim() === '' ? undefined : note.trim(),
 				...common
 			});
 			return;
@@ -306,6 +312,16 @@
 							bind:value={url}
 							disabled={busy}
 							placeholder="https://esempio.it/login"
+						/>
+					</div>
+					<div class="flex flex-col gap-1.5">
+						<Label for="item-note">Nota</Label>
+						<Textarea
+							id="item-note"
+							bind:value={note}
+							disabled={busy}
+							rows={3}
+							placeholder="Domanda di sicurezza, codici di recupero, a cosa serve questo accesso…"
 						/>
 					</div>
 				</div>

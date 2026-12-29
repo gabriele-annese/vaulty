@@ -105,3 +105,256 @@ export async function mockSecretsLifecycle(page: Page): Promise<void> {
 		});
 	});
 }
+
+/**
+ * Registra tutta la rete necessaria per entrare nel vault PERSONALE e vederlo popolato:
+ * identità al primo accesso (la passphrase la digita il test dalla UI, così la cifratura è
+ * quella vera del browser — vedi #lib/crypto/vault.ts, non esiste un equivalente lato Node),
+ * bootstrap della chiave di vault con "cattura e ripeti" del wrap, e CRUD degli elementi
+ * tenuto in memoria qui dentro.
+ *
+ * È il gemello personale di mockCompanyVaultSession() in vault-aziendale-roles.spec.ts, che
+ * non è stato estratto a suo tempo perché serviva a un file solo; questo nasce direttamente
+ * qui perché serve a più scenari (overflow del dettaglio, import/export CSV, condivisione).
+ */
+export async function mockPersonalVaultSession(page: Page): Promise<void> {
+	let keyVersion = 0;
+	let wrappedKey: string | null = null;
+	let nextItemId = 1;
+	const items = new Map<
+		string,
+		{ ciphertext: string; key_version: number; created_at: string; updated_at: string }
+	>();
+
+	// "Cattura e ripeti" come per la chiave di vault: la PUT di onboarding porta l'identità
+	// cifrata VERA (pk1.…, prodotta dal browser), e da lì in poi le GET la restituiscono tale e
+	// quale — esattamente come il server reale. Senza questo, ogni funzionalità che rilegge
+	// l'identità dopo l'onboarding (la riverifica della passphrase dell'export CSV, per
+	// esempio) troverebbe un 404 invece della propria identità appena creata.
+	let identity: { public_key: string; encrypted_private_key: string } | null = null;
+	await page.route('**/api/me/identity', async (route) => {
+		const method = route.request().method();
+		if (method === 'GET') {
+			if (identity === null) {
+				await route.fulfill({ status: 404, contentType: 'application/json', body: '{}' });
+				return;
+			}
+			await route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify(identity)
+			});
+			return;
+		}
+		if (method === 'PUT') {
+			identity = route.request().postDataJSON() as {
+				public_key: string;
+				encrypted_private_key: string;
+			};
+			await route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+			return;
+		}
+		await route.continue();
+	});
+
+	await page.route('**/api/vault/personal', async (route) => {
+		if (route.request().method() !== 'GET') return route.continue();
+		await route.fulfill({
+			status: 200,
+			contentType: 'application/json',
+			body: JSON.stringify({ id: 'personal-vault-1', kind: 'personal', key_version: keyVersion })
+		});
+	});
+
+	// Il wrap della chiave di vault lo fa il browser con la chiave pubblica appena generata:
+	// qui lo si cattura e lo si restituisce tale e quale a ogni GET successiva, invece di
+	// ricalcolarlo in Node (dove la cifratura non esiste, per scelta architetturale).
+	await page.route('**/api/vault/personal/key', async (route) => {
+		const method = route.request().method();
+		if (method === 'PUT') {
+			const body = route.request().postDataJSON() as { wrapped_key: string };
+			wrappedKey = body.wrapped_key;
+			keyVersion = 1;
+			await route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({ key_version: keyVersion })
+			});
+			return;
+		}
+		if (method === 'GET') {
+			if (wrappedKey === null) {
+				await route.fulfill({ status: 404, contentType: 'application/json', body: '{}' });
+				return;
+			}
+			await route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({ wrapped_key: wrappedKey, key_version: keyVersion })
+			});
+			return;
+		}
+		await route.continue();
+	});
+
+	await page.route('**/api/vault/personal/items', async (route) => {
+		const method = route.request().method();
+		if (method === 'GET') {
+			await route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({
+					items: [...items.entries()].map(([id, it]) => ({
+						id,
+						vault_id: 'personal-vault-1',
+						key_version: it.key_version,
+						ciphertext: it.ciphertext,
+						created_by: DEFAULT_USER.user_id,
+						created_at: it.created_at,
+						updated_at: it.updated_at
+					}))
+				})
+			});
+			return;
+		}
+		if (method === 'POST') {
+			const body = route.request().postDataJSON() as { ciphertext: string; key_version: number };
+			const id = `item-${nextItemId++}`;
+			const now = new Date().toISOString();
+			items.set(id, {
+				ciphertext: body.ciphertext,
+				key_version: body.key_version,
+				created_at: now,
+				updated_at: now
+			});
+			await route.fulfill({
+				status: 201,
+				contentType: 'application/json',
+				body: JSON.stringify({
+					id,
+					vault_id: 'personal-vault-1',
+					key_version: body.key_version,
+					ciphertext: body.ciphertext,
+					created_by: DEFAULT_USER.user_id,
+					created_at: now,
+					updated_at: now
+				})
+			});
+			return;
+		}
+		await route.continue();
+	});
+
+	await page.route('**/api/vault/personal/items/*', async (route) => {
+		const method = route.request().method();
+		const id = new URL(route.request().url()).pathname.split('/').pop()!;
+		if (method === 'PATCH') {
+			const body = route.request().postDataJSON() as { ciphertext: string; key_version: number };
+			const existing = items.get(id);
+			if (existing) {
+				items.set(id, {
+					...existing,
+					ciphertext: body.ciphertext,
+					key_version: body.key_version,
+					updated_at: new Date().toISOString()
+				});
+			}
+			await route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+			return;
+		}
+		if (method === 'DELETE') {
+			items.delete(id);
+			await route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+			return;
+		}
+		await route.continue();
+	});
+}
+
+/** Primo accesso: crea l'identità dal gate di sblocco del vault, con cifratura vera. */
+export async function creaIdentitaDalGate(page: Page, passphrase: string): Promise<void> {
+	await page.getByLabel('Passphrase', { exact: true }).fill(passphrase);
+	await page.getByLabel('Conferma passphrase').fill(passphrase);
+	await page.getByRole('button', { name: 'Crea e sblocca il vault' }).click();
+}
+
+/**
+ * Trasforma la sessione corrente in quella di un utente che ha un account Vaulty ma **non ha
+ * mai creato il proprio vault**: `GET /api/me/identity` torna 404 e il vault personale torna a
+ * `key_version: 0`, con la PUT di onboarding catturata come fa mockPersonalVaultSession.
+ *
+ * Da chiamare DOPO aver preparato tutto ciò che richiede un vault (creare un elemento,
+ * generare un link da condividere): le rotte registrate per ultime vincono in Playwright,
+ * quindi da quel momento in poi la pagina si comporta come se fosse un destinatario diverso,
+ * senza bisogno di un secondo contesto di pagina — lo store dei segreti vive nella chiusura dei
+ * mock di QUESTA pagina, e un altro contesto non lo vedrebbe.
+ *
+ * È una simulazione, non due utenti reali: serve a esercitare il percorso "nessuna identità →
+ * crea il vault da /s/[id]" (D43), non le regole del backend su chi possiede cosa.
+ */
+export async function mockUtenteSenzaVault(page: Page): Promise<void> {
+	let identity: { public_key: string; encrypted_private_key: string } | null = null;
+	let keyVersion = 0;
+	let wrappedKey: string | null = null;
+
+	await page.route('**/api/me/identity', async (route) => {
+		const method = route.request().method();
+		if (method === 'GET') {
+			if (identity === null) {
+				await route.fulfill({ status: 404, contentType: 'application/json', body: '{}' });
+				return;
+			}
+			await route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify(identity)
+			});
+			return;
+		}
+		if (method === 'PUT') {
+			identity = route.request().postDataJSON() as {
+				public_key: string;
+				encrypted_private_key: string;
+			};
+			await route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+			return;
+		}
+		await route.continue();
+	});
+
+	await page.route('**/api/vault/personal', async (route) => {
+		if (route.request().method() !== 'GET') return route.continue();
+		await route.fulfill({
+			status: 200,
+			contentType: 'application/json',
+			body: JSON.stringify({ id: 'personal-vault-1', kind: 'personal', key_version: keyVersion })
+		});
+	});
+
+	await page.route('**/api/vault/personal/key', async (route) => {
+		const method = route.request().method();
+		if (method === 'PUT') {
+			wrappedKey = (route.request().postDataJSON() as { wrapped_key: string }).wrapped_key;
+			keyVersion = 1;
+			await route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({ key_version: keyVersion })
+			});
+			return;
+		}
+		if (method === 'GET') {
+			if (wrappedKey === null) {
+				await route.fulfill({ status: 404, contentType: 'application/json', body: '{}' });
+				return;
+			}
+			await route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({ wrapped_key: wrappedKey, key_version: keyVersion })
+			});
+			return;
+		}
+		await route.continue();
+	});
+}

@@ -77,6 +77,18 @@ Nessuno di questi endpoint restituisce mai una chiave in chiaro o un
 ciphertext decifrato: ogni `wrapped_key`/`ciphertext` è opaco per il server,
 la decifratura avviene sempre e solo nel browser (`web/src/lib/crypto/`).
 
+## Funzioni che NON hanno un endpoint proprio
+
+Import/export CSV delle credenziali e condivisione diretta di un elemento del
+vault (D40, D41) **non aggiungono nessuna rotta**: non cercarle qui, non ci
+sono. L'import legge il file nel browser e scrive con le normali
+`POST /api/vault/{personal,company}/items`; l'export decifra lato client e
+compone il file in memoria, senza mai parlare col server; la condivisione
+decifra l'elemento, lo ricifra con una chiave nuova e usa il
+`POST /api/secrets` che esiste dalla Fase 1. È una conseguenza diretta del
+modello zero-knowledge: tutto ciò che riguarda il *contenuto* vive nel
+browser, e il server continua a vedere solo blob opachi.
+
 ## Codici di stato comuni
 
 | Codice | Significato in questa API |

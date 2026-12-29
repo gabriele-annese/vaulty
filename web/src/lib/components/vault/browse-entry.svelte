@@ -17,6 +17,7 @@
 	import KeyRoundIcon from '@lucide/svelte/icons/key-round';
 	import PencilIcon from '@lucide/svelte/icons/pencil';
 	import TrashIcon from '@lucide/svelte/icons/trash';
+	import Share2Icon from '@lucide/svelte/icons/share-2';
 	import type { Component } from 'svelte';
 	import type { BrowseEntry, ListEntry } from '#lib/vault/browse.ts';
 	import type { FolderNode } from '#lib/api/vault-shared.ts';
@@ -62,6 +63,20 @@
 		 */
 		canEdit?: boolean;
 		canDelete?: boolean;
+		/**
+		 * Condivisione con link temporaneo (D41). Opzionale come canEdit/canDelete: una pagina
+		 * che non passa onShareItem non mostra il pulsante. Vale solo sugli ELEMENTI, mai sulle
+		 * cartelle: una cartella non ha un contenuto proprio da cifrare in un link.
+		 */
+		onShareItem?: (entry: ListEntry) => void;
+		/**
+		 * Selezione multipla (D41). Quando `selectable` è vero ogni elemento mostra una casella;
+		 * le cartelle non ne hanno mai una (si naviga dentro, non si selezionano). Un elemento
+		 * `broken` non è selezionabile: non si potrebbe comunque decifrarlo per condividerlo.
+		 */
+		selectable?: boolean;
+		selected?: boolean;
+		onToggleSelect?: (entry: ListEntry) => void;
 	}
 
 	let {
@@ -74,8 +89,17 @@
 		onRenameFolder,
 		onDeleteFolder,
 		canEdit = true,
-		canDelete = true
+		canDelete = true,
+		onShareItem,
+		selectable = false,
+		selected = false,
+		onToggleSelect
 	}: Props = $props();
+
+	// Casella nativa stilizzata con classi: `accent-color` da CSS, mai un attributo style=
+	// (la CSP è style-src 'self', vedi docs/DESIGN.md).
+	const CHECKBOX_CLASS =
+		'size-4 shrink-0 cursor-pointer accent-[var(--color-signal)] disabled:cursor-not-allowed disabled:opacity-40';
 </script>
 
 <!-- La riga di un REGISTRO, non di un elenco: le colonne sono allineate fra una riga e
@@ -119,7 +143,19 @@
 			{/if}
 		{:else}
 			{@const Icon = iconFor(entry.entry.type)}
-			<Icon class="text-muted-foreground size-4 shrink-0" />
+			<span class="flex shrink-0 items-center gap-2">
+				{#if selectable}
+					<input
+						type="checkbox"
+						class={CHECKBOX_CLASS}
+						checked={selected}
+						disabled={entry.entry.broken}
+						aria-label="Seleziona {entry.entry.title}"
+						onchange={() => onToggleSelect?.(entry.entry)}
+					/>
+				{/if}
+				<Icon class="text-muted-foreground size-4" />
+			</span>
 			<button
 				type="button"
 				class="min-w-0 flex-1 text-left text-sm disabled:cursor-default"
@@ -141,8 +177,19 @@
 			<span class="num text-muted-foreground hidden text-sm whitespace-nowrap sm:inline">
 				{dataBreve(entry.entry.item.updatedAt)}
 			</span>
-			{#if canEdit || canDelete}
+			{#if canEdit || canDelete || onShareItem}
 				<div class="flex shrink-0 gap-1">
+					{#if onShareItem}
+						<Button
+							variant="ghost"
+							size="icon-sm"
+							disabled={entry.entry.broken}
+							onclick={() => onShareItem?.(entry.entry)}
+						>
+							<Share2Icon />
+							<span class="sr-only">Condividi</span>
+						</Button>
+					{/if}
 					{#if canEdit}
 						<Button variant="ghost" size="icon-sm" disabled={entry.entry.broken} onclick={() => onEditItem(entry.entry)}>
 							<PencilIcon />
@@ -195,14 +242,39 @@
 		>
 			<FolderIcon class="text-muted-foreground size-10" />
 			<span class="w-full truncate text-sm">{entry.node.name}</span>
-			<span class="num text-muted-foreground text-xs">{entry.itemCount}<span class="u">&thinsp;elementi</span></span>
+			<span class="num text-muted-foreground text-xs">
+				{entry.itemCount}<span class="u">&thinsp;{entry.itemCount === 1 ? 'elemento' : 'elementi'}</span>
+			</span>
 		</button>
 	</div>
 {:else}
 	{@const Icon = iconFor(entry.entry.type)}
 	<div class="ticks group relative flex flex-col items-center gap-2 rounded-card p-4 text-center">
-		{#if canEdit || canDelete}
+		{#if selectable}
+			<!-- In alto a SINISTRA, dove non collide con la riga di azioni (che su schermo
+			     stretto occupa tutta la larghezza in cima alla card). -->
+			<input
+				type="checkbox"
+				class="{CHECKBOX_CLASS} absolute left-2 top-2"
+				checked={selected}
+				disabled={entry.entry.broken}
+				aria-label="Seleziona {entry.entry.title}"
+				onchange={() => onToggleSelect?.(entry.entry)}
+			/>
+		{/if}
+		{#if canEdit || canDelete || onShareItem}
 			<div class="flex w-full justify-end gap-1 sm:absolute sm:right-1.5 sm:top-1.5 sm:w-auto sm:opacity-0 sm:transition-opacity sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
+				{#if onShareItem}
+					<Button
+						variant="ghost"
+						size="icon-xs"
+						disabled={entry.entry.broken}
+						onclick={() => onShareItem?.(entry.entry)}
+					>
+						<Share2Icon />
+						<span class="sr-only">Condividi</span>
+					</Button>
+				{/if}
 				{#if canEdit}
 					<Button variant="ghost" size="icon-xs" disabled={entry.entry.broken} onclick={() => onEditItem(entry.entry)}>
 						<PencilIcon />

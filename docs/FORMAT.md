@@ -35,14 +35,52 @@ Il plaintext è un oggetto JSON in UTF-8, serializzato senza spazi:
 {"t":"file","n":"contratto.pdf","m":"application/pdf","d":"<base64url del file>"}
 ```
 
+```json
+{"t":"credential","title":"Acme","username":"mario","password":"S3gr3t0!","url":"https://acme.example","note":""}
+```
+
+```json
+{"t":"bundle","items":[{"t":"credential","title":"Acme","username":"mario","password":"S3gr3t0!","url":"https://acme.example","note":""},{"t":"text","d":"ciao"}]}
+```
+
 | Campo | Significato |
 |---|---|
-| `t` | tipo: `text` oppure `file` |
+| `t` | tipo: `text`, `file`, `credential` oppure `bundle` |
 | `d` | contenuto (testo, oppure file in base64url) |
 | `n` | nome del file (solo per `file`) |
 | `m` | MIME type dichiarato (solo per `file`) — **non fidarsi**: lato client si scarica sempre come allegato |
+| `title`, `username`, `password`, `url`, `note` | i campi di una credenziale (solo per `credential`) |
+| `items` | le voci di una raccolta (solo per `bundle`) |
 
 Nome e tipo del file stanno **dentro** il dato cifrato: il server non li vede.
+
+### `credential` e `bundle` (D41) — l'involucro NON cambia
+
+Sono nati con la condivisione diretta dal vault: condividere una credenziale copiandola a mano
+in un campo di testo ne perdeva la struttura, e chi la riceveva non poteva salvarla nel proprio
+vault né scaricarla in CSV.
+
+**Resta tutto `v1.`**: stessa AES-256-GCM, stesso nonce, stessa AAD `vaulty/v1`, stesso
+involucro. Cambia solo il JSON applicativo che ci sta dentro — esattamente il principio già
+applicato a `vi1.` in `VAULT_FORMAT.md` quando è nato il tipo credenziale del vault (D37). Un
+client vecchio che incontra un `t` che non conosce lo rifiuta come "contenuto non valido", che è
+il comportamento corretto: non c'è nulla che possa mostrare.
+
+Due regole vincolanti:
+
+- **`credential` porta sempre tutti e cinque i campi**, anche vuoti (`note: ""`). A differenza
+  del vault — dove `note` è opzionale per restare bit-compatibile con le credenziali salvate
+  prima che esistesse — qui non c'è nessuno storico da rispettare (un link vive al massimo sette
+  giorni) e un ordine di campi senza rami condizionali è più facile da riprodurre.
+- **`bundle` non si annida e non è mai vuoto.** Un `items` contenente un altro `bundle`, o un
+  `items` vuoto, va rifiutato: il primo non è previsto dal formato, il secondo è un link che non
+  mostrerebbe niente.
+
+**Il titolo di un `text` non viaggia.** `{t:'text'}` ha il solo campo `d`, e aggiungergliene uno
+cambierebbe i byte dei test vector già congelati, quindi ogni link mai creato. Un elemento di
+testo condiviso dal vault perde il proprio titolo; chi lo salva nel proprio vault ne riceve uno
+ricavato dalla prima riga (vedi `web/src/lib/vault/save-to-vault.ts`). Le credenziali il titolo
+ce l'hanno, perché fa parte del tipo.
 
 ## Payload salvato sul server
 
@@ -127,9 +165,32 @@ plaintext: {"t":"text","d":"password: S3gr3t0!"}
 payload:   v1.AAECAwQFBgcICQoLPCCiOf_Htn71NbWnk41aV6Gm5keDDDAOXF3F1i4OcoF1II_e0saw2oymYcrbITfDbPAx6R8
 ```
 
+**Vettore 3** (credenziale, D41)
+
+```
+plaintext: {"t":"credential","title":"Acme","username":"mario","password":"S3gr3t0!","url":"https://acme.example","note":""}
+payload:   v1.AAECAwQFBgcICQoLPCCiOf_HoWnoJfLlxYAZAaH6pUCZDzMZGl3HxH4EZZAtMtuPyrN8-RnBXdeq6klKhzZCoXimwqlM4EVrfMHPzKMPoQjgpRZAPniIG53jLNIa4r0WBhBpR9Kc_aEd3tz1qpUpisFj5Djwc0rXak8DXcdrQpRes0vMiU1IWBxSqpGW
+```
+
+**Vettore 4** (raccolta, D41)
+
+```
+plaintext: {"t":"bundle","items":[{"t":"credential","title":"Acme","username":"mario","password":"S3gr3t0!","url":"https://acme.example","note":""},{"t":"text","d":"ciao"}]}
+payload:   v1.AAECAwQFBgcICQoLPCCiOf_HoG7jJfvuk8VaBPez6kfSQQQHGhPHvz8KctdldcCIxqB-uliGC4T8600a1Hsh7jezgfYd4ll8ao2Ug5Ue_Fi-sFQIc3aGTJ_ufZtP5bsGVFlxO86a7P8MwJiv59oslMhj8jj2aErCO08OUNsED87NoF37II87qKDKTGDUJmXkjvXpLiSaatUf4G62U4yXFxkz92i2fYsem73Lk87qZ0544IxsUOjcazNuFgk8TA
+```
+
+I vettori 3 e 4 sono verificati su entrambe le implementazioni, e la prova che l'involucro non
+è cambiato: `internal/cryptofmt/formatvector_test.go` li riproduce byte per byte con lo stesso
+identico codice AES-GCM usato per i vettori 1 e 2.
+
 **Casi negativi (la decifratura DEVE fallire)**
 
 - Vettore 1 con AAD `vaulty/v2` → errore di autenticazione.
 - Vettore 1 con un solo carattere del payload modificato → errore di autenticazione.
 - Payload con prefisso diverso da `v1.` → errore "versione non supportata".
 - Payload più corto di 12 + 16 byte dopo la decodifica → errore "payload non valido".
+- `{"t":"bundle","items":[]}` → errore "contenuto non valido" (raccolta vuota).
+- Una raccolta che contiene un'altra raccolta → errore "contenuto non valido" (niente annidamento).
+- Una `credential` a cui manca un campo, o con un campo di tipo sbagliato → errore "contenuto non valido".
+- Una raccolta con anche una sola voce non valida → errore "contenuto non valido" (mai scartare
+  la voce rotta e mostrare le altre: il contenuto non è ciò che diceva di essere).

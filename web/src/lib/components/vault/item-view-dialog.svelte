@@ -9,14 +9,12 @@
 	import { Button } from '#lib/components/ui/button/index.ts';
 	import { Alert, AlertDescription } from '#lib/components/ui/alert/index.ts';
 	import { Badge } from '#lib/components/ui/badge/index.ts';
-	import { Label } from '#lib/components/ui/label/index.ts';
 	import { toast } from 'svelte-sonner';
 	import CopyIcon from '@lucide/svelte/icons/copy';
 	import CheckIcon from '@lucide/svelte/icons/check';
-	import EyeIcon from '@lucide/svelte/icons/eye';
-	import EyeOffIcon from '@lucide/svelte/icons/eye-off';
-	import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
 	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
+	import Share2Icon from '@lucide/svelte/icons/share-2';
+	import CredentialFields from '#lib/components/credential-fields.svelte';
 	import type { VaultItemContent } from '#lib/api/vault-shared.ts';
 
 	interface Props {
@@ -28,30 +26,34 @@
 		error: string | null;
 		/** Percorso della cartella di provenienza, mostrato solo quando si arriva da un risultato di ricerca globale. */
 		pathLabel?: string;
+		/**
+		 * Condivisione con link temporaneo (D41). Opzionale: un dialogo che non la riceve non
+		 * mostra il pulsante — è così che il chiamante decide se la condivisione è disponibile,
+		 * senza che questo componente sappia nulla di vault o di permessi.
+		 */
+		onShare?: () => void;
 		onClose: () => void;
 	}
 
-	let { open = $bindable(), title, content, fileUrl, error, pathLabel, onClose }: Props = $props();
+	let { open = $bindable(), title, content, fileUrl, error, pathLabel, onShare, onClose }: Props =
+		$props();
 
-	// Quale campo ha appena mostrato "Copiato" (al più uno alla volta: una credenziale ha
-	// fino a 3 pulsanti copia distinti — nome utente/password/URL — ma un solo testo
-	// semplice ne ha solo uno). `null` = nessuno, o il timeout di 2s è già scaduto.
-	let copiedField = $state<'content' | 'username' | 'password' | 'url' | null>(null);
-	let showPassword = $state(false);
+	// Resta un solo pulsante copia qui: quello del testo libero. I campi di una credenziale
+	// (copia per campo, rivelazione della password, maschera a lunghezza fissa) vivono in
+	// CredentialFields, condiviso con la pagina pubblica di un link condiviso (D41).
+	let copiedField = $state<'content' | null>(null);
 
 	// Il componente resta montato tra un'apertura e l'altra (stesso pattern di ItemForm):
-	// senza questo, aprire un secondo elemento dopo aver rivelato la password del primo
-	// mostrerebbe quella nuova già "scoperta" per errore.
+	// senza questo, "Copiato" resterebbe acceso riaprendo un altro elemento.
 	$effect(() => {
 		if (!open) return;
-		showPassword = false;
 		copiedField = null;
 	});
 
 	// Stesso identico pattern già funzionante in condividi/+page.svelte::copiaLink: scambio
 	// Copy→Check per 2s, toast di conferma, navigator.clipboard best-effort (un fallimento
 	// non è fatale, il testo resta comunque leggibile/selezionabile a schermo).
-	async function copyText(text: string, field: 'content' | 'username' | 'password' | 'url') {
+	async function copyText(text: string, field: 'content') {
 		try {
 			await navigator.clipboard.writeText(text);
 		} catch {
@@ -66,7 +68,11 @@
 </script>
 
 <Dialog.Root bind:open onOpenChange={(o) => { if (!o) onClose(); }}>
-	<Dialog.Content>
+	<!-- Il dettaglio è l'unico dialogo che mostra valori lunghi e non modificabili (un URL
+	     intero, una password, una nota): su desktop si allarga invece di comprimerli, mentre
+	     ogni altro dialogo resta alla misura predefinita. docs/DESIGN.md: "a schermi larghi
+	     crescono i margini, non la misura" governa .app-container, non i modali. -->
+	<Dialog.Content class="sm:max-w-lg lg:max-w-2xl">
 		<Dialog.Header>
 			{#if pathLabel}
 				<p class="text-muted-foreground text-xs">{pathLabel}</p>
@@ -91,7 +97,7 @@
 			</div>
 		{:else if content.t === 'text'}
 			<div class="flex flex-col gap-2">
-				<pre class="bg-card border-border rounded-card max-h-96 overflow-auto border p-3 font-mono text-sm whitespace-pre-wrap">{content.d}</pre>
+				<pre class="bg-card border-border rounded-card max-h-96 overflow-auto border p-3 font-mono text-sm break-words whitespace-pre-wrap">{content.d}</pre>
 				<Button
 					type="button"
 					variant="outline"
@@ -115,104 +121,22 @@
 				</a>
 			</p>
 		{:else if content.t === 'credential'}
-			<div class="flex flex-col gap-4">
-				{#if content.username}
-					<div class="flex flex-col gap-1.5">
-						<Label>Nome utente</Label>
-						<div class="flex gap-2">
-							<p class="bg-card border-border rounded-card flex-1 truncate border px-3 py-1.5 text-sm">{content.username}</p>
-							<Button
-								type="button"
-								variant="outline"
-								size="icon"
-								aria-label="Copia nome utente"
-								onclick={() => copyText(content.username, 'username')}
-							>
-								{#if copiedField === 'username'}
-									<CheckIcon />
-								{:else}
-									<CopyIcon />
-								{/if}
-							</Button>
-						</div>
-					</div>
-				{/if}
-
-				{#if content.password}
-					<div class="flex flex-col gap-1.5">
-						<Label>Password</Label>
-						<div class="flex gap-2">
-							<p class="bg-card border-border rounded-card flex-1 truncate border px-3 py-1.5 font-mono text-sm">
-								{showPassword ? content.password : '•'.repeat(Math.max(8, content.password.length))}
-							</p>
-							<Button
-								type="button"
-								variant="outline"
-								size="icon"
-								aria-label={showPassword ? 'Nascondi la password' : 'Mostra la password'}
-								onclick={() => (showPassword = !showPassword)}
-							>
-								{#if showPassword}
-									<EyeOffIcon />
-								{:else}
-									<EyeIcon />
-								{/if}
-							</Button>
-							<Button
-								type="button"
-								variant="outline"
-								size="icon"
-								aria-label="Copia password"
-								onclick={() => copyText(content.password, 'password')}
-							>
-								{#if copiedField === 'password'}
-									<CheckIcon />
-								{:else}
-									<CopyIcon />
-								{/if}
-							</Button>
-						</div>
-					</div>
-				{/if}
-
-				{#if content.url}
-					<div class="flex flex-col gap-1.5">
-						<Label>URL</Label>
-						<div class="flex gap-2">
-							<a
-								href={content.url}
-								target="_blank"
-								rel="noopener noreferrer"
-								class="bg-card border-border text-primary rounded-card flex flex-1 items-center gap-1.5 truncate border px-3 py-1.5 text-sm underline-offset-4 hover:underline"
-							>
-								<ExternalLinkIcon class="size-3.5 shrink-0" />
-								<span class="truncate">{content.url}</span>
-							</a>
-							<Button
-								type="button"
-								variant="outline"
-								size="icon"
-								aria-label="Copia URL"
-								onclick={() => copyText(content.url, 'url')}
-							>
-								{#if copiedField === 'url'}
-									<CheckIcon />
-								{:else}
-									<CopyIcon />
-								{/if}
-							</Button>
-						</div>
-					</div>
-				{/if}
-
-				{#if !content.username && !content.password && !content.url}
-					<p class="text-muted-foreground text-sm">Nessun dato oltre al titolo.</p>
-				{/if}
-			</div>
+			<CredentialFields
+				username={content.username}
+				password={content.password}
+				url={content.url}
+				note={content.note ?? ''}
+			/>
 		{/if}
 
 		<Dialog.Footer>
 			<Button variant="outline" onclick={onClose}>Chiudi</Button>
+			{#if onShare && content && content.t !== 'folders'}
+				<Button onclick={onShare}>
+					<Share2Icon />
+					Condividi
+				</Button>
+			{/if}
 		</Dialog.Footer>
 	</Dialog.Content>
 </Dialog.Root>

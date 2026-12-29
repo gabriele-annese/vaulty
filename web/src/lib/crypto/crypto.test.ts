@@ -105,3 +105,126 @@ describe('uso normale', () => {
 		expect(exportKey(generateKey())).toHaveLength(43);
 	});
 });
+// --- D41: credenziali e raccolte dentro un link temporaneo --------------------------
+//
+// Stessa chiave e stesso nonce fissi dei vettori qui sopra (docs/FORMAT.md): se
+// un'implementazione non riproduce questi byte, è sbagliata. L'involucro `v1.` non è
+// cambiato — è cambiato solo il JSON applicativo dentro.
+const VECTORS_D41: { nome: string; plain: Plain; payload: string }[] = [
+	{
+		nome: 'credenziale',
+		plain: {
+			t: 'credential',
+			title: 'Acme',
+			username: 'mario',
+			password: 'S3gr3t0!',
+			url: 'https://acme.example',
+			note: ''
+		},
+		payload:
+			'v1.AAECAwQFBgcICQoLPCCiOf_HoWnoJfLlxYAZAaH6pUCZDzMZGl3HxH4EZZAtMtuPyrN8-RnBXdeq6klKhzZCoXimwqlM4EVrfMHPzKMPoQjgpRZAPniIG53jLNIa4r0WBhBpR9Kc_aEd3tz1qpUpisFj5Djwc0rXak8DXcdrQpRes0vMiU1IWBxSqpGW'
+	},
+	{
+		nome: 'raccolta di due voci',
+		plain: {
+			t: 'bundle',
+			items: [
+				{
+					t: 'credential',
+					title: 'Acme',
+					username: 'mario',
+					password: 'S3gr3t0!',
+					url: 'https://acme.example',
+					note: ''
+				},
+				{ t: 'text', d: 'ciao' }
+			]
+		},
+		payload:
+			'v1.AAECAwQFBgcICQoLPCCiOf_HoG7jJfvuk8VaBPez6kfSQQQHGhPHvz8KctdldcCIxqB-uliGC4T8600a1Hsh7jezgfYd4ll8ao2Ug5Ue_Fi-sFQIc3aGTJ_ufZtP5bsGVFlxO86a7P8MwJiv59oslMhj8jj2aErCO08OUNsED87NoF37II87qKDKTGDUJmXkjvXpLiSaatUf4G62U4yXFxkz92i2fYsem73Lk87qZ0544IxsUOjcazNuFgk8TA'
+	}
+];
+
+describe('test vector delle nuove varianti (FORMAT.md)', () => {
+	const key = importKey(KEY_B64);
+
+	it.each(VECTORS_D41)('cifra $nome come da specifica', async ({ plain, payload }) => {
+		expect(await encryptWithNonce(plain, key, NONCE)).toBe(payload);
+	});
+
+	it.each(VECTORS_D41)('decifra $nome come da specifica', async ({ plain, payload }) => {
+		expect(await decrypt(payload, key)).toEqual(plain);
+	});
+});
+
+describe('credenziali e raccolte: giro completo e casi negativi', () => {
+	const key = importKey(KEY_B64);
+
+	it('fa il giro completo di una credenziale con tutti i campi pieni', async () => {
+		const plain: Plain = {
+			t: 'credential',
+			title: 'Posta',
+			username: 'mario@esempio.it',
+			password: 'p a s s',
+			url: 'https://esempio.it/login?a=1&b=2',
+			note: 'prima riga\nseconda riga'
+		};
+		expect(await decrypt(await encrypt(plain, key), key)).toEqual(plain);
+	});
+
+	it('fa il giro completo di una raccolta mista', async () => {
+		const plain: Plain = {
+			t: 'bundle',
+			items: [
+				{ t: 'text', d: 'un appunto' },
+				{ t: 'file', n: 'a.pdf', m: 'application/pdf', d: 'AAEC' },
+				{ t: 'credential', title: 'Acme', username: '', password: 'p', url: '', note: '' }
+			]
+		};
+		expect(await decrypt(await encrypt(plain, key), key)).toEqual(plain);
+	});
+
+	it('rifiuta una raccolta vuota: un link che non mostrerebbe niente', async () => {
+		const payload = await encrypt({ t: 'bundle', items: [] } as Plain, key);
+		await expect(decrypt(payload, key)).rejects.toThrow(InvalidPayloadError);
+	});
+
+	it('rifiuta una raccolta annidata: il formato non la prevede', async () => {
+		// Costruita a mano: i tipi non permettono di annidarla, ma un client diverso o un
+		// payload manomesso sì — e la decifratura riesce comunque (il tag è valido), quindi
+		// deve essere la validazione dello schema a fermarla.
+		const nidificata = { t: 'bundle', items: [{ t: 'bundle', items: [{ t: 'text', d: 'x' }] }] };
+		const payload = await encryptWithNonce(nidificata as unknown as Plain, key, NONCE);
+		await expect(decrypt(payload, key)).rejects.toThrow(InvalidPayloadError);
+	});
+
+	it('rifiuta una credenziale a cui manca un campo', async () => {
+		const senzaNota = { t: 'credential', title: 'x', username: 'u', password: 'p', url: '' };
+		const payload = await encryptWithNonce(senzaNota as unknown as Plain, key, NONCE);
+		await expect(decrypt(payload, key)).rejects.toThrow(InvalidPayloadError);
+	});
+
+	it('rifiuta una credenziale con un campo del tipo sbagliato', async () => {
+		const rotta = { t: 'credential', title: 'x', username: 'u', password: 42, url: '', note: '' };
+		const payload = await encryptWithNonce(rotta as unknown as Plain, key, NONCE);
+		await expect(decrypt(payload, key)).rejects.toThrow(InvalidPayloadError);
+	});
+
+	it('rifiuta una raccolta con anche una sola voce non valida', async () => {
+		const mista = { t: 'bundle', items: [{ t: 'text', d: 'ok' }, { t: 'text' }] };
+		const payload = await encryptWithNonce(mista as unknown as Plain, key, NONCE);
+		await expect(decrypt(payload, key)).rejects.toThrow(InvalidPayloadError);
+	});
+
+	it('i campi restano nell’ordine fisso della specifica', async () => {
+		// L'ordine è un contratto (altre implementazioni devono produrre gli stessi byte):
+		// lo si verifica sul JSON, non solo sul round-trip, che sarebbe cieco all'ordine.
+		const payload = await encryptWithNonce(
+			{ t: 'credential', title: 'a', username: 'b', password: 'c', url: 'd', note: 'e' },
+			key,
+			NONCE
+		);
+		const plain = await decrypt(payload, key);
+		expect(Object.keys(plain)).toEqual(['t', 'title', 'username', 'password', 'url', 'note']);
+	});
+});

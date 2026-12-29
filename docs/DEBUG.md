@@ -169,6 +169,42 @@ sempre essere `vaulty-dev` o `vaulty-prod` (i `name:` espliciti nei due
 file). Se trovi residui con prefisso `deploy_*`/`deploy-*`, sono
 probabilmente un'esecuzione fatta prima di questo fix.
 
+## Un modale scorre in orizzontale, ma la pagina no — e `truncate` è già lì
+
+**Sintomo** (segnalato dall'utente): aprendo una credenziale con un URL lungo compare una barra
+di scorrimento orizzontale **dentro il dialogo**, su desktop come su telefono, anche se tutti i
+campi hanno già `truncate`.
+
+**Causa** (misurata, non dedotta: `clientWidth` 448px contro `scrollWidth` 1071px).
+`ui/dialog/dialog-content.svelte` dichiarava `grid` senza `grid-template-columns`, quindi la
+colonna implicita è `auto`, e la base size di una traccia `auto` è la *min-content contribution*
+del suo item. Un testo con `white-space: nowrap` ha come min-content la larghezza **intera**
+della stringa — e `white-space: nowrap` è esattamente ciò che `truncate` imposta.
+
+Il tranello è lì: **`truncate` sembra proteggere e non protegge.** Azzera il minimo automatico
+di shrink di un item **flex** (perché imposta `overflow: hidden`), ma non ha alcun effetto sulla
+min-content contribution di una traccia **grid**. Un campo "troncato" dentro una griglia allarga
+la griglia.
+
+Il secondo pezzo: sullo stesso elemento c'era `overflow-y-auto`. Con `overflow-y: auto` e
+`overflow-x: visible`, il CSS risolve `overflow-x` in `auto` — da qui una barra di scorrimento
+vera invece di un semplice taglio.
+
+**Correzione**: `grid-cols-[minmax(0,1fr)]` su `Dialog.Content` (risolve tutti i dialoghi alla
+radice). `overflow-x: hidden` è stato provato e **non** funziona: taglia il contenuto, la barra
+resta.
+
+**Perché nessuno strumento l'aveva visto**: `web/shot.mjs` controlla
+`documentElement.scrollWidth > innerWidth`, ma la **pagina** non scorreva — `base.css` ha
+`overflow-x: clip` su `html, body`. La barra era dentro il modale. La regressione ora è coperta
+da `web/e2e/vault-dettaglio-overflow.spec.ts`, che misura `scrollWidth`/`clientWidth` di
+`[data-slot="dialog-content"]` a 1280px e a 360px — l'unico modo di vedere questo difetto è
+misurare il layout in un browser vero.
+
+**Come riconoscerlo di nuovo**: se un contenuto largo "sfonda" un contenitore che sembra avere
+tutte le protezioni giuste, controlla se c'è una griglia nella catena e se qualche traccia è
+`auto`. Vale anche fuori dai dialoghi.
+
 ## Dove guardare per sintomi non in questa lista
 
 1. `docker compose -f deploy/compose.<dev|prod>.yml logs -f app` — log

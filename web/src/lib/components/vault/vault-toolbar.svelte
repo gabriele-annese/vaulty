@@ -1,7 +1,7 @@
 <script lang="ts">
 	// Barra sopra l'elenco di un vault: ricerca, navigazione a briciole di pane (sostituita
 	// da "Risultati per «query»" durante la ricerca), cambio vista lista/griglia, nuova
-	// cartella, e — solo se esistono tag noti — i chip di filtro. Componente di sola
+	// cartella, import/export CSV, e — solo se esistono tag noti — i chip di filtro. Componente di sola
 	// presentazione: tutta la logica di filtro vive in #lib/vault/browse.ts, qui si prende
 	// solo in input lo stato già calcolato dalla pagina chiamante.
 	import { Input } from '#lib/components/ui/input/index.ts';
@@ -13,6 +13,9 @@
 	import XIcon from '@lucide/svelte/icons/x';
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
 	import FolderPlusIcon from '@lucide/svelte/icons/folder-plus';
+	import UploadIcon from '@lucide/svelte/icons/upload';
+	import CheckSquareIcon from '@lucide/svelte/icons/square-check-big';
+	import DownloadIcon from '@lucide/svelte/icons/download';
 	import ListIcon from '@lucide/svelte/icons/list';
 	import LayoutGridIcon from '@lucide/svelte/icons/layout-grid';
 	import type { FolderNode } from '#lib/api/vault-shared.ts';
@@ -46,6 +49,20 @@
 		 * tema — "trovato". Opzionale: chi non la passa vede la barra come prima.
 		 */
 		resultCount?: number;
+		/**
+		 * Import/export CSV (D40). Opzionali come `canCreateFolder`: una pagina che non li
+		 * passa non mostra i pulsanti — è così che il vault aziendale nasconde "Importa" a un
+		 * Lettore senza che questo componente debba sapere cosa sia un ruolo.
+		 */
+		onImportCsv?: () => void;
+		onExportCsv?: () => void;
+		/**
+		 * Modalità selezione (D41). Le caselle non sono sempre visibili: su ogni riga sarebbero
+		 * rumore permanente per una funzione che si usa di rado, e un hover non scatta mai su
+		 * touch — quindi la si accende esplicitamente da qui.
+		 */
+		onToggleSelection?: () => void;
+		selectionMode?: boolean;
 	}
 
 	let {
@@ -57,6 +74,10 @@
 		onNavigate,
 		resultCount,
 		onNewFolder,
+		onImportCsv,
+		onExportCsv,
+		onToggleSelection,
+		selectionMode = false,
 		canCreateFolder = true
 	}: Props = $props();
 
@@ -147,6 +168,30 @@
 				>
 					<FolderPlusIcon />
 					Nuova cartella
+				</Button>
+			{/if}
+			{#if onToggleSelection}
+				<Button
+					type="button"
+					variant={selectionMode ? 'secondary' : 'ghost'}
+					size="sm"
+					aria-pressed={selectionMode}
+					onclick={onToggleSelection}
+				>
+					<CheckSquareIcon />
+					Seleziona
+				</Button>
+			{/if}
+			{#if onImportCsv}
+				<Button type="button" variant="ghost" size="sm" disabled={searching} onclick={onImportCsv}>
+					<UploadIcon />
+					Importa CSV
+				</Button>
+			{/if}
+			{#if onExportCsv}
+				<Button type="button" variant="ghost" size="sm" disabled={searching} onclick={onExportCsv}>
+					<DownloadIcon />
+					Esporta CSV
 				</Button>
 			{/if}
 			<SegmentedControl options={viewOptions} bind:value={viewMode} ariaLabel="Modalità di visualizzazione" />

@@ -47,7 +47,8 @@ export interface FolderNode {
  * voce stile "password manager" — nome utente/password/URL di un sito, tutti e tre
  * opzionali a parte il titolo (si può salvare anche solo una password senza nome utente, o
  * solo un URL) — cifrata esattamente come ogni altro elemento, nessuna cifratura doppia
- * sulla password: l'intero oggetto JSON finisce dentro lo stesso involucro `vi1.`.
+ * sulla password: l'intero oggetto JSON finisce dentro lo stesso involucro `vi1.`, ora con
+ * una `note` opzionale accanto (D40, vedi il commento sul campo).
  */
 export type VaultItemContent =
 	| { t: 'text'; title: string; d: string; folderId?: string; tags?: string[] }
@@ -58,6 +59,15 @@ export type VaultItemContent =
 			username: string;
 			password: string;
 			url: string;
+			/**
+			 * Nota libera, opzionale (D40). Aggiunta con l'import/export CSV: ogni browser e
+			 * ogni gestore di password esporta una colonna note, che senza questo campo si
+			 * sarebbe persa in silenzio durante un import. Stesso identico pattern di
+			 * folderId/tags: assente da ogni credenziale salvata prima, inclusa nel JSON solo
+			 * se non vuota — quindi una credenziale senza nota produce gli stessi byte di
+			 * prima, bit per bit.
+			 */
+			note?: string;
 			folderId?: string;
 			tags?: string[];
 	  }
@@ -90,6 +100,12 @@ export function encodeItemContent(content: VaultItemContent): Uint8Array {
 	if (content.folderId) extra.folderId = content.folderId;
 	if (content.tags && content.tags.length > 0) extra.tags = content.tags;
 
+	// `note` segue la stessa regola di folderId/tags (inclusa solo se non vuota) ma va PRIMA
+	// di extra nell'ordine dei campi, subito dopo `url`: l'ordine è fisso per contratto
+	// (VAULT_FORMAT.md), e metterla in coda a folderId/tags cambierebbe i byte di una
+	// credenziale che ha sia nota sia cartella rispetto a come li scriverebbe un altro client.
+	const credentialNote = content.t === 'credential' && content.note ? { note: content.note } : {};
+
 	const obj =
 		content.t === 'text'
 			? { t: content.t, title: content.title, d: content.d, ...extra }
@@ -101,6 +117,7 @@ export function encodeItemContent(content: VaultItemContent): Uint8Array {
 						username: content.username,
 						password: content.password,
 						url: content.url,
+						...credentialNote,
 						...extra
 					};
 	return new TextEncoder().encode(JSON.stringify(obj));
@@ -191,7 +208,21 @@ export function decodeItemContent(bytes: Uint8Array): VaultItemContent {
 	) {
 		const extra = optionalFolderAndTags(v);
 		if (extra === null) throw new InvalidPayloadError('contenuto elemento non valido');
-		return { t: 'credential', title: v.title, username: v.username, password: v.password, url: v.url, ...extra };
+		// Stesso rigore degli altri campi opzionali: assente va bene, presente ma di tipo
+		// sbagliato è un errore, mai uno scarto silenzioso.
+		if ('note' in v && typeof v.note !== 'string') {
+			throw new InvalidPayloadError('contenuto elemento non valido');
+		}
+		const note = typeof v.note === 'string' && v.note !== '' ? { note: v.note } : {};
+		return {
+			t: 'credential',
+			title: v.title,
+			username: v.username,
+			password: v.password,
+			url: v.url,
+			...note,
+			...extra
+		};
 	}
 	throw new InvalidPayloadError('contenuto elemento non valido');
 }

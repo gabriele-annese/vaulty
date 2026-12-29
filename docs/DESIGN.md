@@ -138,6 +138,35 @@ inventate.
 la larghezza del contenuto saltava fra 512, 672 e 896 pixel passando da una sezione
 all'altra. A schermi larghi crescono i margini, non la misura.
 
+## I modali
+
+Un solo posto definisce la misura: `ui/dialog/dialog-content.svelte`. Il predefinito è
+`sm:max-w-md` (448px) e **va bene per tutto ciò che si compila** — un form, una conferma, una
+cartella da rinominare.
+
+Due dialoghi derogano, e solo per un motivo preciso: mostrano valori lunghi e **non
+modificabili**, che vanno letti per intero.
+
+| Dialogo | Misura | Perché |
+|---|---|---|
+| dettaglio di un elemento | `sm:max-w-lg lg:max-w-2xl` | un URL intero, una password, una nota |
+| import CSV | `sm:max-w-lg lg:max-w-2xl` | una riga per campo con il suo selettore, più l'anteprima |
+
+Questa deroga **non contraddice** "a schermi larghi crescono i margini, non la misura": quella
+regola governa `.app-container`, cioè la colonna di lettura di una pagina. Un modale è un
+oggetto che si apre sopra, dimensionato dal suo contenuto.
+
+**Regola non negoziabile per ogni dialogo futuro**: `Dialog.Content` è un `grid`, e la sua
+colonna è fissata a `minmax(0,1fr)`. Non toglierlo. Senza, la traccia implicita `auto` prende
+come base la min-content contribution del contenuto, e un qualunque testo con `white-space:
+nowrap` — cioè **qualunque campo con `truncate`** — la gonfia fino alla larghezza intera della
+stringa, producendo una barra di scorrimento orizzontale dentro il modale. Il tranello è che
+`truncate` sembra proteggere: azzera il minimo automatico di shrink di un item **flex**, non la
+min-content contribution di una traccia **grid**. Vedi `docs/DEBUG.md`.
+
+Per i valori lunghi dentro un modale preferisci `wrap-anywhere` a `truncate`: un URL va letto,
+non tagliato.
+
 ## Stati
 
 Ogni regione che carica dati ha quattro stati: in corso, vuota, errore, piena. I primi tre

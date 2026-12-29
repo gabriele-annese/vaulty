@@ -342,3 +342,36 @@ test('un Amministratore vede tutto, con la propria riga disabilitata nel seletto
 		page.getByText('Non puoi cambiare il tuo stesso ruolo: chiedi a un altro amministratore.')
 	).toBeVisible();
 });
+
+// --- D40: import/export CSV nel vault aziendale ------------------------------------
+//
+// Importare è una scrittura, quindi segue canWrite come "Nuovo elemento". Esportare NO: un
+// Lettore legge e decifra già ogni credenziale del vault, negargli l'export sarebbe una
+// finta — gli basterebbe aprirle una per una e copiarle a mano.
+
+test('un Lettore può esportare in CSV ma non importare', async ({ page }) => {
+	await mockMe(page, { ...DEFAULT_USER, is_company_member: true });
+	await mockCompanyVaultSession(page, { userId: DEFAULT_USER.user_id, initialRole: 'reader' });
+
+	await page.goto('/vault/aziendale');
+	await creaIdentita(page);
+	await attivaVaultAziendale(page);
+
+	await expect(page.getByRole('button', { name: 'Esporta CSV' })).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Importa CSV' })).toHaveCount(0);
+	// Controprova che il gating sia davvero quello dei ruoli e non un errore di render:
+	// un Lettore non vede nemmeno le altre azioni di scrittura.
+	await expect(page.getByRole('button', { name: 'Nuovo elemento' })).toHaveCount(0);
+});
+
+test('un Collaboratore vede sia Importa sia Esporta', async ({ page }) => {
+	await mockMe(page, { ...DEFAULT_USER, is_company_member: true });
+	await mockCompanyVaultSession(page, { userId: DEFAULT_USER.user_id, initialRole: 'collaborator' });
+
+	await page.goto('/vault/aziendale');
+	await creaIdentita(page);
+	await attivaVaultAziendale(page);
+
+	await expect(page.getByRole('button', { name: 'Importa CSV' })).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Esporta CSV' })).toBeVisible();
+});
